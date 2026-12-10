@@ -70,7 +70,16 @@
 #include <QSaveFile>
 #include <QStandardPaths>
 #include <QTimer>
+#include <QDialogButtonBox>
+#include <QLabel>
+#include <QVBoxLayout>
+#include <QPushButton>
+#include <QMouseEvent>
+#include <QElapsedTimer>
 #include <algorithm>
+#include <future>
+#include <functional>
+#include <thread>
 #include <string>
 
 
@@ -78,6 +87,7 @@
 
 #ifdef Q_OS_WIN
     #include <windows.h>
+    #include <dwmapi.h>
     #include "ffmpeg/UBFFmpegVideoEncoder.h"
     #include "ffmpeg/UBWindowsAudioInput.h"
     #include "windowsmedia/UBWaveRecorder.h"
@@ -232,48 +242,65 @@ namespace
         QRect geometry;
     };
 
-    BOOL CALLBACK collectCaptureWindows(HWND window, LPARAM data)
+    bool captureWindowRect(HWND window, RECT &rect, DWORD *pid = nullptr)
     {
-        QList<CaptureWindowInfo> *windows =
-                reinterpret_cast<QList<CaptureWindowInfo>*>(data);
-
-        if (!windows || !IsWindowVisible(window) || IsIconic(window)
+        if (!IsWindowVisible(window) || IsIconic(window)
                 || GetAncestor(window, GA_ROOT) != window)
-        {
-            return TRUE;
-        }
-
-        const LONG_PTR style = GetWindowLongPtrW(window, GWL_STYLE);
+            return false;
         const LONG_PTR extendedStyle = GetWindowLongPtrW(window, GWL_EXSTYLE);
-        if (!(style & WS_CAPTION) || (extendedStyle & WS_EX_TOOLWINDOW))
-            return TRUE;
-
         DWORD processId = 0;
         GetWindowThreadProcessId(window, &processId);
-        if (processId == GetCurrentProcessId())
-            return TRUE;
+        if (!processId || processId == GetCurrentProcessId()
+                || (extendedStyle & (WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE)))
+            return false;
+        DWORD cloaked = 0;
+        if (SUCCEEDED(DwmGetWindowAttribute(window, DWMWA_CLOAKED, &cloaked, sizeof cloaked)) && cloaked)
+            return false;
+        wchar_t windowClass[64] = {};
+        GetClassNameW(window, windowClass, 64);
+        const QString cls = QString::fromWCharArray(windowClass);
+        if (cls == "Progman" || cls == "WorkerW" || cls == "Shell_TrayWnd" || cls == "Shell_SecondaryTrayWnd")
+            return false;
+        if (pid)
+            *pid = processId;
+        return GetWindowRect(window, &rect) && rect.right - rect.left >= 160 && rect.bottom - rect.top >= 90;
+    }
 
+    QString captureWindowTitle(HWND window)
+    {
         const int titleLength = GetWindowTextLengthW(window);
-        if (titleLength <= 0)
-            return TRUE;
+        if (titleLength > 0)
+        {
+            std::wstring titleBuffer(static_cast<size_t>(titleLength + 1), L'\0');
+            GetWindowTextW(window, titleBuffer.data(), titleLength + 1);
+            const QString title = QString::fromWCharArray(titleBuffer.c_str()).trimmed();
+            if (!title.isEmpty())
+                return title;
+        }
+        DWORD pid = 0;
+        GetWindowThreadProcessId(window, &pid);
+        HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+        if (process)
+        {
+            wchar_t path[1024] = {};
+            DWORD length = 1024;
+            const bool found = QueryFullProcessImageNameW(process, 0, path, &length);
+            CloseHandle(process);
+            if (found)
+                return QFileInfo(QString::fromWCharArray(path, length)).completeBaseName();
+        }
+        return QStringLiteral("未命名应用窗口");
+    }
 
-        std::wstring titleBuffer(static_cast<size_t>(titleLength + 1), L'\0');
-        GetWindowTextW(window, titleBuffer.data(), titleLength + 1);
-        const QString title = QString::fromWCharArray(titleBuffer.c_str()).trimmed();
-        if (title.isEmpty())
-            return TRUE;
-
+    BOOL CALLBACK collectCaptureWindows(HWND window, LPARAM data)
+    {
         RECT nativeRect = {};
-        if (!GetWindowRect(window, &nativeRect))
+        if (!captureWindowRect(window, nativeRect))
             return TRUE;
-
         const QRect geometry(nativeRect.left, nativeRect.top,
                 nativeRect.right - nativeRect.left,
                 nativeRect.bottom - nativeRect.top);
-        if (geometry.width() < 160 || geometry.height() < 90)
-            return TRUE;
-
-        windows->append({window, title, geometry});
+        reinterpret_cast<QList<CaptureWindowInfo>*>(data)->append({window, captureWindowTitle(window), geometry});
         return TRUE;
     }
 
@@ -333,23 +360,31 @@ namespace
                 qRound((nativeRect.bottom - nativeRect.top) / scale));
     }
 
-    QPixmap captureNativeWindow(HWND window)
+    QImage captureNativeWindowImage(HWND window)
     {
         RECT nativeRect = {};
         if (!window || !IsWindow(window) || IsIconic(window)
                 || !GetWindowRect(window, &nativeRect))
-            return QPixmap();
+            return {};
 
         const int width = nativeRect.right - nativeRect.left;
         const int height = nativeRect.bottom - nativeRect.top;
-        if (width <= 0 || height <= 0)
-            return QPixmap();
+        if (width <= 0 || height <= 0 || qint64(width) * height > 48000000)
+            return {};
 
         HDC screenDc = GetDC(nullptr);
         HDC memoryDc = screenDc ? CreateCompatibleDC(screenDc) : nullptr;
-        HBITMAP bitmap = memoryDc
-                ? CreateCompatibleBitmap(screenDc, width, height) : nullptr;
-        if (!screenDc || !memoryDc || !bitmap)
+        BITMAPINFO bitmapInfo = {};
+        bitmapInfo.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+        bitmapInfo.bmiHeader.biWidth = width;
+        bitmapInfo.bmiHeader.biHeight = -height;
+        bitmapInfo.bmiHeader.biPlanes = 1;
+        bitmapInfo.bmiHeader.biBitCount = 32;
+        bitmapInfo.bmiHeader.biCompression = BI_RGB;
+        void *storage = nullptr;
+        HBITMAP bitmap = memoryDc ? CreateDIBSection(screenDc, &bitmapInfo,
+                DIB_RGB_COLORS, &storage, nullptr, 0) : nullptr;
+        if (!screenDc || !memoryDc || !bitmap || !storage)
         {
             if (bitmap)
                 DeleteObject(bitmap);
@@ -357,51 +392,447 @@ namespace
                 DeleteDC(memoryDc);
             if (screenDc)
                 ReleaseDC(nullptr, screenDc);
-            return QPixmap();
+            return {};
         }
 
+        // A DPI-virtualized target may render only its logical surface at
+        // (0,0) into this physical-size bitmap. Mark unwritten pixels so we
+        // can tell them apart from genuine black content and margins.
+        constexpr QRgb rgbMask = 0x00ffffff;
+        const auto marker = [](int row) -> QRgb {
+            return row % 2 ? 0x00d913ad : 0x0036c5e7;
+        };
+        auto *pixels = static_cast<QRgb *>(storage);
+        for (int y = 0; y < height; ++y)
+            std::fill_n(pixels + qsizetype(y) * width, width, marker(y));
         HGDIOBJ previousBitmap = SelectObject(memoryDc, bitmap);
 #ifndef PW_RENDERFULLCONTENT
 #define PW_RENDERFULLCONTENT 0x00000002
 #endif
-        const BOOL printed = PrintWindow(window, memoryDc, PW_RENDERFULLCONTENT);
-        SelectObject(memoryDc, previousBitmap);
+        const BOOL printed = previousBitmap && previousBitmap != HGDI_ERROR
+                && PrintWindow(window, memoryDc, PW_RENDERFULLCONTENT);
+        GdiFlush();
+        if (previousBitmap && previousBitmap != HGDI_ERROR)
+            SelectObject(memoryDc, previousBitmap);
 
         QImage image;
         if (printed)
         {
-            image = QImage(width, height, QImage::Format_ARGB32);
-            BITMAPINFO bitmapInfo = {};
-            bitmapInfo.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
-            bitmapInfo.bmiHeader.biWidth = width;
-            bitmapInfo.bmiHeader.biHeight = -height;
-            bitmapInfo.bmiHeader.biPlanes = 1;
-            bitmapInfo.bmiHeader.biBitCount = 32;
-            bitmapInfo.bmiHeader.biCompression = BI_RGB;
-
-            if (!GetDIBits(screenDc, bitmap, 0, height, image.bits(),
-                    &bitmapInfo, DIB_RGB_COLORS))
+            QSize paintedSize(width, height);
+            const bool hasUnpaintedCorner =
+                    (pixels[qsizetype(height) * width - 1] & rgbMask) == marker(height - 1)
+                    && (height == 1 || (pixels[qsizetype(height - 1) * width - 1] & rgbMask) == marker(height - 2));
+            if (hasUnpaintedCorner)
             {
-                image = QImage();
-            }
-            else
-            {
-                // GDI leaves the alpha channel undefined for ordinary HWNDs.
-                // Make every captured target-window pixel fully opaque before
-                // compositing OpenBoard's transparent annotation layer.
-                for (int y = 0; y < image.height(); ++y)
+                int right = -1;
+                int bottom = -1;
+                for (int y = 0; y < height; ++y)
                 {
-                    QRgb *line = reinterpret_cast<QRgb*>(image.scanLine(y));
-                    for (int x = 0; x < image.width(); ++x)
-                        line[x] = line[x] | 0xff000000;
+                    const QRgb *row = pixels + qsizetype(y) * width;
+                    for (int x = width - 1; x >= 0; --x)
+                    {
+                        if ((row[x] & rgbMask) == marker(y))
+                            continue;
+                        right = qMax(right, x);
+                        bottom = y;
+                        break;
+                    }
                 }
+                const QSize footprint(right + 1, bottom + 1);
+                const double horizontal = double(footprint.width()) / width;
+                const double vertical = double(footprint.height()) / height;
+                if (footprint.isEmpty())
+                    paintedSize = QSize();
+                else if (footprint.width() >= 64 && footprint.height() >= 48
+                        && horizontal < .97 && vertical < .97
+                        && qAbs(horizontal - vertical) < .025
+                        && (pixels[0] & rgbMask) != marker(0)
+                        && (pixels[qsizetype(bottom) * width + right] & rgbMask) != marker(bottom))
+                    paintedSize = footprint;
             }
+            image = QImage(paintedSize, QImage::Format_RGB32);
+            for (int y = 0; !image.isNull() && y < image.height(); ++y)
+            {
+                const QRgb *src = pixels + qsizetype(y) * width;
+                auto *dst = reinterpret_cast<QRgb *>(image.scanLine(y));
+                for (int x = 0; x < image.width(); ++x)
+                    dst[x] = hasUnpaintedCorner && (src[x] & rgbMask) == marker(y)
+                            ? 0xff000000 : src[x] | 0xff000000;
+            }
+            if (!image.isNull() && image.size() != QSize(width, height))
+                image = image.scaled(width, height, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
         }
 
         DeleteObject(bitmap);
         DeleteDC(memoryDc);
         ReleaseDC(nullptr, screenDc);
-        return image.isNull() ? QPixmap() : QPixmap::fromImage(image);
+        return image;
+    }
+
+    QPixmap captureNativeWindow(HWND window)
+    {
+        return QPixmap::fromImage(captureNativeWindowImage(window));
+    }
+
+    struct WindowHit
+    {
+        POINT point = {};
+        RECT rect = {};
+        HWND window = nullptr;
+    };
+
+    BOOL CALLBACK hitCaptureWindow(HWND window, LPARAM data)
+    {
+        auto &hit = *reinterpret_cast<WindowHit*>(data);
+        RECT rect = {};
+        if (captureWindowRect(window, rect) && PtInRect(&rect, hit.point))
+        {
+            hit.window = window;
+            hit.rect = rect;
+            return FALSE;
+        }
+        return TRUE;
+    }
+
+    WindowHit captureWindowAt(POINT point)
+    {
+        WindowHit hit;
+        hit.point = point;
+        EnumWindows(hitCaptureWindow, reinterpret_cast<LPARAM>(&hit));
+        return hit;
+    }
+
+    // A nearly-clear input surface on each monitor consumes the selection
+    // click. Its native bounds keep outlines aligned on mixed-DPI screens.
+    class WindowPickOverlay final : public QWidget
+    {
+    public:
+        WindowPickOverlay(QDialog *owner, QScreen *screen)
+            : QWidget(owner, Qt::Tool | Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint
+                      | Qt::WindowDoesNotAcceptFocus)
+        {
+            setObjectName(QStringLiteral("windowPickOverlay"));
+            setAttribute(Qt::WA_TranslucentBackground);
+            setAttribute(Qt::WA_ShowWithoutActivating);
+            setCursor(Qt::CrossCursor);
+            winId();
+            windowHandle()->setScreen(screen);
+            setGeometry(screen->geometry());
+        }
+
+        void outline(const WindowHit &hit)
+        {
+            QRectF next;
+            RECT bounds = {};
+            if (hit.window && GetWindowRect(reinterpret_cast<HWND>(winId()), &bounds)
+                    && bounds.right > bounds.left && bounds.bottom > bounds.top)
+            {
+                const qreal sx = qreal(width()) / (bounds.right - bounds.left);
+                const qreal sy = qreal(height()) / (bounds.bottom - bounds.top);
+                next = QRectF((hit.rect.left - bounds.left) * sx, (hit.rect.top - bounds.top) * sy,
+                        (hit.rect.right - hit.rect.left) * sx, (hit.rect.bottom - hit.rect.top) * sy);
+            }
+            if (next != mOutline)
+            {
+                const QRect dirty = mOutline.toAlignedRect().united(next.toAlignedRect()).adjusted(-5,-5,5,5);
+                mOutline = next;
+                update(dirty);
+            }
+        }
+
+        bool excludeDialog(const RECT &dialogBounds)
+        {
+            const HWND hwnd = reinterpret_cast<HWND>(winId());
+            RECT bounds = {};
+            if (!GetWindowRect(hwnd, &bounds))
+                return false;
+
+            const QSize size(bounds.right - bounds.left, bounds.bottom - bounds.top);
+            RECT intersection = {};
+            QRect hole;
+            if (IntersectRect(&intersection, &bounds, &dialogBounds))
+                hole = QRect(intersection.left - bounds.left, intersection.top - bounds.top,
+                        intersection.right - intersection.left, intersection.bottom - intersection.top);
+            if (hole == mDialogHole && (hole.isEmpty() || size == mMaskedSize))
+                return true;
+
+            // The overlay is an owned top-level HWND, so Windows may keep it
+            // above its owner even after a raise(). Remove the dialog from the
+            // overlay's native region, using physical pixels on each monitor.
+            if (hole.isEmpty())
+            {
+                if (!SetWindowRgn(hwnd, nullptr, TRUE))
+                    return false;
+            }
+            else
+            {
+                HRGN region = CreateRectRgn(0, 0, size.width(), size.height());
+                HRGN cutout = CreateRectRgn(hole.x(), hole.y(),
+                        hole.x() + hole.width(), hole.y() + hole.height());
+                const bool ok = region && cutout
+                        && CombineRgn(region, region, cutout, RGN_DIFF) != ERROR
+                        && SetWindowRgn(hwnd, region, TRUE);
+                if (cutout)
+                    DeleteObject(cutout);
+                if (!ok)
+                {
+                    if (region)
+                        DeleteObject(region);
+                    return false;
+                }
+                // SetWindowRgn owns region after success.
+            }
+            mDialogHole = hole;
+            mMaskedSize = size;
+            return true;
+        }
+
+        std::function<void(HWND)> picked;
+    protected:
+        void paintEvent(QPaintEvent *) override
+        {
+            QPainter painter(this);
+            painter.fillRect(rect(), QColor(0,0,0,12));
+            if (mOutline.isEmpty())
+                return;
+            painter.setBrush(Qt::NoBrush);
+            painter.setPen(QPen(Qt::white, 4));
+            painter.drawRect(mOutline.adjusted(2,2,-2,-2));
+            painter.setPen(QPen(UBUiTheme::blue(), 2));
+            painter.drawRect(mOutline.adjusted(2,2,-2,-2));
+        }
+
+        void mousePressEvent(QMouseEvent *event) override
+        {
+            POINT point = {};
+            mPressed = event->button() == Qt::LeftButton && nativePoint(event->pos(), point)
+                    ? captureWindowAt(point).window : nullptr;
+            event->accept();
+        }
+
+        void mouseReleaseEvent(QMouseEvent *event) override
+        {
+            POINT point = {};
+            if (event->button() == Qt::LeftButton && nativePoint(event->pos(), point))
+            {
+                const HWND current = captureWindowAt(point).window;
+                if (current && current == mPressed && picked)
+                    picked(current);
+            }
+            mPressed = nullptr;
+            event->accept();
+        }
+    private:
+        bool nativePoint(const QPoint &local, POINT &point)
+        {
+            RECT bounds = {};
+            if (!rect().contains(local) || !GetWindowRect(reinterpret_cast<HWND>(winId()), &bounds))
+                return false;
+            point.x = bounds.left + qRound(local.x() * qreal(bounds.right - bounds.left) / width());
+            point.y = bounds.top + qRound(local.y() * qreal(bounds.bottom - bounds.top) / height());
+            return true;
+        }
+        QRectF mOutline;
+        QRect mDialogHole;
+        QSize mMaskedSize;
+        HWND mPressed = nullptr;
+    };
+
+    HWND pickCaptureWindow(QWidget *parent, bool &useList)
+    {
+        QDialog dialog(parent, Qt::Dialog | Qt::WindowStaysOnTopHint);
+        dialog.setObjectName(QStringLiteral("windowPickDialog"));
+        dialog.setWindowTitle(QStringLiteral("选择录制窗口"));
+        auto *layout = new QVBoxLayout(&dialog);
+        layout->addWidget(new QLabel(QStringLiteral("将鼠标移到目标窗口，蓝框出现后单击。\n按 Esc 取消，或从列表选择。"), &dialog));
+        auto *buttons = new QDialogButtonBox(QDialogButtonBox::Cancel, &dialog);
+        buttons->button(QDialogButtonBox::Cancel)->setText(QStringLiteral("取消"));
+        auto *list = buttons->addButton(QStringLiteral("从列表选择"), QDialogButtonBox::ActionRole);
+        layout->addWidget(buttons);
+        QObject::connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+        QObject::connect(list, &QPushButton::clicked, &dialog, [&]{ useList = true; dialog.accept(); });
+        HWND selected = nullptr;
+        QList<WindowPickOverlay*> overlays;
+        for (QScreen *screen : QGuiApplication::screens())
+        {
+            auto *overlay = new WindowPickOverlay(&dialog, screen);
+            overlay->picked = [&](HWND window){ selected = window; dialog.accept(); };
+            overlays << overlay;
+            overlay->show();
+        }
+        // If display topology changes, remove every overlay and re-enter the
+        // picker from the toolbar rather than leaving an orphan input surface.
+        QObject::connect(qApp, &QGuiApplication::screenRemoved, &dialog, &QDialog::reject);
+        QObject::connect(qApp, &QGuiApplication::screenAdded, &dialog, &QDialog::reject);
+        QScreen *screen = QGuiApplication::screenAt(QCursor::pos());
+        if (!screen)
+            screen = QGuiApplication::primaryScreen();
+        dialog.adjustSize();
+        if (screen)
+        {
+            const QRect area = screen->availableGeometry();
+            dialog.move(area.center().x() - dialog.width()/2, area.top() + 18);
+        }
+        const HWND dialogWindow = reinterpret_cast<HWND>(dialog.winId());
+        const auto syncCutouts = [&](RECT &dialogBounds) {
+            if (!GetWindowRect(dialogWindow, &dialogBounds))
+                return false;
+            for (auto *overlay : overlays)
+                if (!overlay->excludeDialog(dialogBounds))
+                    return false;
+            return true;
+        };
+        RECT dialogBounds = {};
+        if (!syncCutouts(dialogBounds))
+        {
+            useList = true;
+            return nullptr;
+        }
+        const auto repositionCutouts = [&] {
+            RECT bounds = {};
+            if (dialog.isVisible() && !syncCutouts(bounds))
+            {
+                useList = true;
+                dialog.accept();
+            }
+        };
+        auto *dialogHandle = dialog.windowHandle();
+        QObject::connect(dialogHandle, &QWindow::xChanged, &dialog, repositionCutouts);
+        QObject::connect(dialogHandle, &QWindow::yChanged, &dialog, repositionCutouts);
+        QObject::connect(dialogHandle, &QWindow::widthChanged, &dialog, repositionCutouts);
+        QObject::connect(dialogHandle, &QWindow::heightChanged, &dialog, repositionCutouts);
+        QTimer hover;
+        QObject::connect(&hover, &QTimer::timeout, &dialog, [&]{
+            RECT bounds = {};
+            if (!syncCutouts(bounds))
+            {
+                useList = true;
+                dialog.accept();
+                return;
+            }
+            POINT point = {};
+            const WindowHit hit = GetCursorPos(&point) && !PtInRect(&bounds, point)
+                    ? captureWindowAt(point) : WindowHit{};
+            for (auto *overlay : overlays)
+                overlay->outline(hit);
+        });
+        hover.start(60);
+        dialog.exec();
+        return selected;
+    }
+
+    bool previewHasPixels(const QImage &image)
+    {
+        if (image.isNull())
+            return false;
+        for (int y = 0; y < image.height(); ++y)
+        {
+            const auto *line = reinterpret_cast<const QRgb*>(image.constScanLine(y));
+            for (int x = 0; x < image.width(); ++x)
+                if (line[x] & 0x00ffffff)
+                    return true;
+        }
+        return false;
+    }
+
+    enum class PreviewResult { Cancelled, Retry, Confirmed };
+
+    PreviewResult previewCaptureWindow(QWidget *parent, HWND window, DWORD processId)
+    {
+        QDialog dialog(parent, Qt::Dialog | Qt::WindowStaysOnTopHint);
+        dialog.setObjectName(QStringLiteral("windowCapturePreview"));
+        dialog.setWindowTitle(QStringLiteral("确认录制窗口"));
+        auto *layout = new QVBoxLayout(&dialog);
+        layout->setSizeConstraint(QLayout::SetMinimumSize);
+        auto *status = new QLabel(QStringLiteral("正在检查窗口画面…"), &dialog);
+        status->setWordWrap(true);
+        status->setTextFormat(Qt::PlainText);
+        status->setMinimumWidth(350);
+        layout->addWidget(status);
+        auto *preview = new QLabel(&dialog);
+        preview->setAlignment(Qt::AlignCenter);
+        preview->hide();
+        layout->addWidget(preview);
+        auto *buttons = new QDialogButtonBox(&dialog);
+        auto *confirm = buttons->addButton(QStringLiteral("使用此窗口"), QDialogButtonBox::AcceptRole);
+        auto *retry = buttons->addButton(QStringLiteral("重新选择"), QDialogButtonBox::ActionRole);
+        buttons->addButton(QStringLiteral("取消"), QDialogButtonBox::RejectRole);
+        confirm->setEnabled(false);
+        layout->addWidget(buttons);
+        QObject::connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+        QObject::connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+        QObject::connect(retry, &QPushButton::clicked, &dialog, [&]{ dialog.done(2); });
+        const auto failure = [&]{
+            status->setText(QStringLiteral("未抓到有效的窗口画面。请恢复目标窗口后重试，或取消并改用选区录制。不会自动切换录制范围。"));
+            layout->activate();
+            dialog.adjustSize();
+        };
+
+        // PrintWindow executes target-owned drawing code. Keep it off the UI
+        // thread and cap abandoned previews at one if a target stops responding.
+        static std::weak_ptr<int> activeProbe;
+        std::future<QImage> result;
+        DWORD affinity = WDA_NONE;
+        if (GetWindowDisplayAffinity(window, &affinity) && affinity != WDA_NONE)
+            failure();
+        else if (activeProbe.expired())
+        {
+            auto guard = std::make_shared<int>(0);
+            activeProbe = guard;
+            std::packaged_task<QImage()> task([window, processId, guard] {
+                DWORD pid = 0;
+                RECT rect = {};
+                if (!captureWindowRect(window, rect, &pid) || pid != processId)
+                    return QImage{};
+                const QImage image = captureNativeWindowImage(window);
+                return previewHasPixels(image) ? image.scaled(720, 420, Qt::KeepAspectRatio, Qt::SmoothTransformation) : QImage{};
+            });
+            try
+            {
+                auto pending = task.get_future();
+                std::thread(std::move(task)).detach();
+                result = std::move(pending);
+            }
+            catch (const std::system_error &)
+            {
+                failure();
+            }
+        }
+        else
+            status->setText(QStringLiteral("上一个窗口仍未响应。请让该应用恢复响应后重试，或改用选区录制。"));
+
+        QElapsedTimer elapsed;
+        elapsed.start();
+        QTimer poll;
+        QObject::connect(&poll, &QTimer::timeout, &dialog, [&]{
+            if (result.wait_for(std::chrono::milliseconds(0)) == std::future_status::ready)
+            {
+                poll.stop();
+                QImage image;
+                try { image = result.get(); } catch (...) { failure(); return; }
+                if (image.isNull()) { failure(); return; }
+                QScreen *screen = dialog.screen();
+                const QSize limit = screen ? screen->availableGeometry().size() * .7 : QSize(720,420);
+                if (image.width() > limit.width() || image.height() > limit.height())
+                    image = image.scaled(limit, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+                preview->setPixmap(QPixmap::fromImage(image));
+                preview->show();
+                status->setText(QStringLiteral("%1\n请确认画面正确，录制期间不要最小化目标窗口。").arg(captureWindowTitle(window).left(160)));
+                confirm->setEnabled(true);
+                layout->activate();
+                dialog.adjustSize();
+            }
+            else if (elapsed.elapsed() >= 4000)
+            {
+                poll.stop();
+                failure();
+            }
+        });
+        if (result.valid())
+            poll.start(40);
+        const int choice = execCenteredDialog(&dialog);
+        return choice == QDialog::Accepted && confirm->isEnabled() ? PreviewResult::Confirmed
+                : choice == 2 ? PreviewResult::Retry : PreviewResult::Cancelled;
     }
 #endif
 }
@@ -442,6 +873,33 @@ UBPodcastController::UBPodcastController(QObject* pParent)
     , mDesktopCapturePrepared(false)
     , mDesktopCaptureWindowId(0)
 {
+#ifdef Q_OS_WIN
+    mDesktopPenPassthroughAction = new QAction(QStringLiteral("仅录制：关"), this);
+    mDesktopPenPassthroughAction->setObjectName(QStringLiteral("actionDesktopPenPassthrough"));
+    mDesktopPenPassthroughAction->setCheckable(true);
+    mDesktopPenPassthroughAction->setVisible(false);
+    mDesktopPenPassthroughAction->setToolTip(
+            QStringLiteral("关闭 OpenBoard 桌面批注，让手写板直接在目标应用里书写。取消勾选可恢复批注工具。"));
+    connect(mDesktopPenPassthroughAction, &QAction::triggered,
+            this, &UBPodcastController::setDesktopPenPassthrough);
+    connect(mDesktopPenPassthroughAction, &QAction::toggled, this, [this](bool checked) {
+        mDesktopPenPassthroughAction->setText(checked
+                ? QStringLiteral("仅录制：开") : QStringLiteral("仅录制：关"));
+    });
+#endif
+    mReturnToBoardAction = new QAction(QStringLiteral("返回白板"), this);
+    mReturnToBoardAction->setObjectName(QStringLiteral("actionRecordingReturnToBoard"));
+    mReturnToBoardAction->setToolTip(QStringLiteral("返回当前白板页面"));
+    mReturnToBoardAction->setVisible(false);
+    connect(mReturnToBoardAction, &QAction::triggered, this, [this] {
+        if (!mIsDesktopMode || mApplicationIsClosing || mRecordingState != Stopped
+                || QApplication::activeModalWidget())
+            return;
+        UBApplication::applicationController->showBoard();
+        UBApplication::mainWindow->raise();
+        UBApplication::mainWindow->activateWindow();
+    });
+
     connect(UBApplication::applicationController, SIGNAL(mainModeChanged(UBApplicationController::MainMode)),
             this, SLOT(applicationMainModeChanged(UBApplicationController::MainMode)));
 
@@ -1258,7 +1716,21 @@ void UBPodcastController::applicationMainModeChanged(UBApplicationController::Ma
     // Restore capture affinity only. Never show/hide controls on a mode switch.
     if (mCleanScreenRecording->prepared())
         mCleanScreenRecording->finish();
+    const bool wasDesktopMode = mIsDesktopMode;
     mIsDesktopMode = false;
+    if (mDesktopPenPassthroughAction)
+    {
+        mDesktopPenPassthroughAction->setChecked(false);
+        mDesktopPenPassthroughAction->setVisible(false);
+    }
+    mReturnToBoardAction->setVisible(false);
+    if (wasDesktopMode && mRecordingPalette)
+    {
+        mRecordingPalette->setNativeOwner(UBApplication::mainWindow);
+        mRecordingPalette->adjustSize();
+        if (mRecordingPalette->isVisible())
+            positionRecordingPalette(false);
+    }
     updateRecordingAreaIndicator();
 
     if (pMode == UBApplicationController::Internet)
@@ -1275,6 +1747,9 @@ void UBPodcastController::applicationMainModeChanged(UBApplicationController::Ma
 void UBPodcastController::applicationDesktopMode(bool displayed)
 {
     mIsDesktopMode = displayed;
+    if (mDesktopPenPassthroughAction)
+        mDesktopPenPassthroughAction->setVisible(displayed);
+    mReturnToBoardAction->setVisible(displayed);
 
     if (displayed)
     {
@@ -1286,6 +1761,7 @@ void UBPodcastController::applicationDesktopMode(bool displayed)
         toggleRecordingPalette(true);
         QSignalBlocker blocker(UBApplication::mainWindow->actionPodcast);
         UBApplication::mainWindow->actionPodcast->setChecked(true);
+        mRecordingPalette->adjustSize();
         positionRecordingPalette(true);
         mRecordingPalette->setNativeOwner(
                 UBApplication::applicationController->uninotesController()->drawingView());
@@ -1304,6 +1780,39 @@ void UBPodcastController::applicationDesktopMode(bool displayed)
     if (mCameraPreview && mCameraPreview->isVisible())
         positionCameraPreview();
     updateCleanScreenRecording();
+    updateRecordingAreaIndicator();
+}
+
+bool UBPodcastController::desktopPenPassthroughEnabled() const
+{
+    return mDesktopPenPassthroughAction && mDesktopPenPassthroughAction->isChecked();
+}
+
+void UBPodcastController::setDesktopPenPassthrough(bool enabled)
+{
+    if (!mIsDesktopMode || !mRecordingPalette || mApplicationIsClosing
+            || mRecordingState != Stopped)
+    {
+        mDesktopPenPassthroughAction->setChecked(!enabled);
+        return;
+    }
+
+    auto *drawingView = UBApplication::applicationController->uninotesController()->drawingView();
+    if (enabled)
+    {
+        // A transparent brush is not an input policy. Remove the full-screen
+        // annotation HWND from hit testing entirely. Detach the independent
+        // recording controls first so hiding their native owner cannot hide them.
+        drawingView->forcedTabletRelease();
+        UBApplication::app()->setTabletCursorOverride(false);
+        mRecordingPalette->setNativeOwner(nullptr);
+        drawingView->hide();
+    }
+    else
+    {
+        drawingView->show();
+        mRecordingPalette->setNativeOwner(drawingView);
+    }
     updateRecordingAreaIndicator();
 }
 
@@ -2338,48 +2847,61 @@ bool UBPodcastController::prepareDesktopCapture()
     }
 
 #ifdef Q_OS_WIN
-    const QList<CaptureWindowInfo> windows = availableCaptureWindows();
-    if (windows.isEmpty())
+    for (;;)
     {
+        bool useList = false;
+        HWND window = pickCaptureWindow(mRecordingPalette, useList);
+        if (useList)
+        {
+            const auto windows = availableCaptureWindows();
+            if (windows.isEmpty())
+            {
+                QMessageBox::information(mRecordingPalette, QStringLiteral("应用窗口录制"),
+                        QStringLiteral("没有找到可选窗口。请恢复目标窗口，或改用选区录制。"));
+                return false;
+            }
+            QStringList labels;
+            for (const auto &entry : windows)
+                labels << QStringLiteral("%1. %2（%3 × %4）").arg(labels.size()+1).arg(entry.title)
+                        .arg(entry.geometry.width()).arg(entry.geometry.height());
+            bool accepted = false;
+            const auto selected = QInputDialog::getItem(mRecordingPalette,
+                    QStringLiteral("从列表选择窗口"), QStringLiteral("请选择要录制的窗口："),
+                    labels, 0, false, &accepted, Qt::Dialog | Qt::WindowStaysOnTopHint);
+            const int index = labels.indexOf(selected);
+            if (!accepted || index < 0)
+                return false;
+            window = windows.at(index).handle;
+        }
+        if (!window)
+            return false;
+        DWORD pid = 0;
+        RECT nativeRect = {};
+        if (captureWindowRect(window, nativeRect, &pid))
+        {
+            const auto previewResult = previewCaptureWindow(mRecordingPalette, window, pid);
+            if (previewResult == PreviewResult::Cancelled)
+                return false;
+            if (previewResult == PreviewResult::Retry)
+                continue;
+            DWORD currentPid = 0;
+            if (captureWindowRect(window, nativeRect, &currentPid) && currentPid == pid)
+            {
+                const auto id = reinterpret_cast<quintptr>(window);
+                const QRect geometry = nativeWindowGeometry(id);
+                if (!geometry.isEmpty())
+                {
+                    mDesktopCaptureWindowId = id;
+                    mDesktopCaptureWindowTitle = captureWindowTitle(window);
+                    mDesktopCaptureRect = geometry;
+                    mDesktopCapturePrepared = true;
+                    return true;
+                }
+            }
+        }
         QMessageBox::information(mRecordingPalette, QStringLiteral("应用窗口录制"),
-                QStringLiteral("没有找到可录制的应用窗口。请先打开目标应用。"));
-        return false;
+                QStringLiteral("目标窗口已关闭、最小化或不可用，请重新选择。"));
     }
-
-    QStringList labels;
-    for (int index = 0; index < windows.size(); ++index)
-    {
-        const CaptureWindowInfo &window = windows.at(index);
-        labels << QStringLiteral("%1. %2（%3 × %4）")
-                .arg(index + 1).arg(window.title)
-                .arg(window.geometry.width()).arg(window.geometry.height());
-    }
-
-    bool accepted = false;
-    const QString selected = QInputDialog::getItem(mRecordingPalette,
-            QStringLiteral("选择应用窗口"),
-            QStringLiteral("请选择要录制的应用窗口（录制期间请勿最小化）："),
-            labels, 0, false, &accepted,
-            Qt::Dialog | Qt::WindowStaysOnTopHint);
-    if (!accepted)
-        return false;
-
-    const int selectedIndex = labels.indexOf(selected);
-    if (selectedIndex < 0)
-        return false;
-
-    const CaptureWindowInfo &selectedWindow = windows.at(selectedIndex);
-    mDesktopCaptureWindowId = reinterpret_cast<quintptr>(selectedWindow.handle);
-    mDesktopCaptureWindowTitle = selectedWindow.title;
-    mDesktopCaptureRect = nativeWindowGeometry(mDesktopCaptureWindowId);
-    mDesktopCapturePrepared = !mDesktopCaptureRect.isEmpty();
-    if (!mDesktopCapturePrepared)
-    {
-        QMessageBox::warning(mRecordingPalette, QStringLiteral("应用窗口录制"),
-                QStringLiteral("无法读取所选应用窗口的位置，请重新选择。"));
-        return false;
-    }
-    return true;
 #else
     QMessageBox::information(mRecordingPalette, QStringLiteral("应用窗口录制"),
             QStringLiteral("当前系统暂不支持应用窗口录制，请使用全屏或选区录制。"));
@@ -2431,7 +2953,7 @@ QPixmap UBPodcastController::grabDesktopCapture() const
         // Render just that annotation layer over the captured window.
         UBDesktopAnnotationController *desktopController =
                 UBApplication::applicationController->uninotesController();
-        if (desktopController)
+        if (desktopController && !desktopPenPassthroughEnabled())
         {
             const QPixmap annotations = desktopController->grabAnnotations(
                     windowRect, windowContent.devicePixelRatio());
@@ -2448,7 +2970,8 @@ QPixmap UBPodcastController::grabDesktopCapture() const
         return QPixmap(); // Never encode a frame with unexcluded control windows.
 
     QPixmap desktopContent = UBApplication::displayManager->grabGlobal(currentDesktopCaptureRect());
-    if (!desktopContent.isNull() && mDesktopCaptureMode == FullScreenCapture)
+    if (!desktopContent.isNull() && mDesktopCaptureMode == FullScreenCapture
+            && !desktopPenPassthroughEnabled())
     {
         // The OS exclusion removes the entire transparent desktop HWND, which
         // contains both controls and ink. Restore only ink, never child widgets.

@@ -102,51 +102,85 @@ int UBCustomCaptureWindow::execute(const QPixmap &pScreenPixmap)
 
 void UBCustomCaptureWindow::mouseMoveEvent ( QMouseEvent * event )
 {
-    if (mIsSelecting)
-    {
-        mSelectionBand->setGeometry(QRect(mOrigin, event->pos()).normalized());
-    }
-
+    updateSelection(event->pos());
     event->accept();
 }
 
 
 void UBCustomCaptureWindow::mousePressEvent ( QMouseEvent * event )
 {
-    if (!mIsSelecting)
-    {
-        mIsSelecting = true;
-        mOrigin = event->pos();
-
-        if (!mSelectionBand)
-        {
-            mSelectionBand = new UBRubberBand(QRubberBand::Rectangle, this);
-        }
-
-        mSelectionBand->setGeometry(QRect(mOrigin, QSize()));
-        mSelectionBand->show();
-        event->accept();
-    }
+    if (event->button() != Qt::LeftButton)
+        return QDialog::mousePressEvent(event);
+    beginSelection(event->pos());
+    event->accept();
 }
 
 
 void UBCustomCaptureWindow::mouseReleaseEvent ( QMouseEvent * event )
 {
-    mIsSelecting = false;
-
-    if (mSelectionBand)
-    {
-        mSelectionBand->hide();
-    }
-
+    if (event->button() != Qt::LeftButton)
+        return QDialog::mouseReleaseEvent(event);
+    finishSelection(event->pos());
     event->accept();
+}
 
-    // do not accept very small selection
-    if (mSelectionBand && !(mSelectionBand->geometry().width() < 6 && mSelectionBand->geometry().height() < 6))
+void UBCustomCaptureWindow::tabletEvent(QTabletEvent *event)
+{
+    // Do not rely on a tablet driver synthesizing mouse events to finish a
+    // modal drag. Consume the complete pen gesture here, including pen-up.
+    switch (event->type())
     {
-        accept();
+    case QEvent::TabletPress:
+        if (event->button() != Qt::LeftButton)
+            return event->ignore();
+        beginSelection(event->pos());
+        break;
+    case QEvent::TabletMove:
+        updateSelection(event->pos());
+        break;
+    case QEvent::TabletRelease:
+        if (event->button() != Qt::LeftButton)
+            return event->ignore();
+        finishSelection(event->pos());
+        break;
+    default:
+        return event->ignore();
     }
+    event->accept();
+}
 
+void UBCustomCaptureWindow::beginSelection(const QPoint &position)
+{
+    if (mIsSelecting)
+        return;
+    mIsSelecting = true;
+    mOrigin = position;
+    if (!mSelectionBand)
+    {
+        mSelectionBand = new UBRubberBand(QRubberBand::Rectangle, this);
+        // This band is only an indicator for the active drag; it must not
+        // intercept the pointer release with its own resizing behavior.
+        mSelectionBand->setAttribute(Qt::WA_TransparentForMouseEvents);
+    }
+    mSelectionBand->setGeometry(QRect(mOrigin, QSize()));
+    mSelectionBand->show();
+}
+
+void UBCustomCaptureWindow::updateSelection(const QPoint &position)
+{
+    if (mIsSelecting)
+        mSelectionBand->setGeometry(QRect(mOrigin, position).normalized().intersected(rect()));
+}
+
+void UBCustomCaptureWindow::finishSelection(const QPoint &position)
+{
+    if (!mIsSelecting)
+        return;
+    updateSelection(position);
+    mIsSelecting = false;
+    mSelectionBand->hide();
+    if (mSelectionBand->width() >= 6 && mSelectionBand->height() >= 6)
+        accept();
 }
 
 

@@ -177,6 +177,8 @@ class UBGraphicsScene: public UBCoreGraphicsScene, public UBItem, public std::en
         void addGroup(UBGraphicsGroupContainerItem *groupItem);
 
         QGraphicsItem* setAsBackgroundObject(QGraphicsItem* item, bool pAdaptTransformation = false, bool expand = false);
+        // Discrete content operations, not the high-frequency stroke path.
+        void refreshContentViews();
         void unsetBackgroundObject();
 
         QGraphicsItem* backgroundObject() const

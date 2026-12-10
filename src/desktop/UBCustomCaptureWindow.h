@@ -59,6 +59,7 @@ class UBCustomCaptureWindow : public QDialog
         virtual void mouseMoveEvent ( QMouseEvent * event );
         virtual void mousePressEvent ( QMouseEvent * event );
         virtual void mouseReleaseEvent ( QMouseEvent * event );
+        void tabletEvent(QTabletEvent *event) override;
         virtual void keyPressEvent ( QKeyEvent * event );
         virtual void paintEvent(QPaintEvent *event);
 
@@ -67,6 +68,11 @@ class UBCustomCaptureWindow : public QDialog
         QStyle *mRubberBandStyle;
         QPoint mOrigin;
         bool mIsSelecting;
+
+    private:
+        void beginSelection(const QPoint &position);
+        void updateSelection(const QPoint &position);
+        void finishSelection(const QPoint &position);
 };
 
 #endif /* UBCUSTOMCAPTUREWINDOW_H_ */

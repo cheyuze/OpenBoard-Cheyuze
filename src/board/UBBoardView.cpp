@@ -549,6 +549,11 @@ bool UBBoardView::event (QEvent * e)
     if ((bIsControl || bIsDesktop)
             && (e->type() == QEvent::Hide || e->type() == QEvent::WindowDeactivate))
         hideLaserPointer();
+#ifdef Q_OS_WIN
+    if (bIsDesktop && mTabletStylusIsPressed
+            && (e->type() == QEvent::Hide || e->type() == QEvent::WindowDeactivate))
+        forcedTabletRelease();
+#endif
 
     if (e->type () == QEvent::Gesture)
     {
@@ -616,6 +621,74 @@ bool UBBoardView::viewportEvent(QEvent* event)
 void UBBoardView::tabletEvent (QTabletEvent * event)
 {
     UBDrawingController *dc = UBDrawingController::drawingController ();
+
+#ifdef Q_OS_WIN
+    if (bIsDesktop && scene() && isInteractive())
+    {
+        int tool = dc->stylusTool();
+        // The desktop canvas is a separate transparent top-level window.
+        // Keep a complete pen stroke in that window instead of depending on
+        // a second, synthesized mouse gesture after the area dialog closes.
+        const bool inkTool = tool == UBStylusTool::Pen || tool == UBStylusTool::Marker
+                || tool == UBStylusTool::Eraser;
+        if (inkTool || mTabletStylusIsPressed)
+        {
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+            const QPointF local = viewport()->mapFromGlobal(event->globalPosition());
+#else
+            const QPointF local = event->globalPosF() - QPointF(viewport()->mapToGlobal(QPoint()));
+#endif
+            const QPointF position = viewportTransform().inverted().map(local);
+            const auto pressure = [&] {
+                const bool usePressure = mUseHighResTabletEvent
+                        && ((tool == UBStylusTool::Pen && mPenPressureSensitive)
+                            || (tool == UBStylusTool::Marker && mMarkerPressureSensitive));
+                return usePressure ? event->pressure() : 1.0;
+            };
+            if (event->type() == QEvent::TabletPress && event->button() == Qt::LeftButton)
+            {
+                QWidget *hit = childAt(viewport()->mapTo(this, local.toPoint()));
+                if (hit != viewport())
+                    return event->ignore(); // let palette buttons get mouse clicks
+                forcedTabletRelease();
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+                const bool eraserTip = event->pointerType() == QPointingDevice::PointerType::Eraser;
+#else
+                const bool eraserTip = event->pointerType() == QTabletEvent::Eraser;
+#endif
+                if (eraserTip && tool != UBStylusTool::Eraser)
+                {
+                    dc->setStylusTool(UBStylusTool::Eraser);
+                    mUsingTabletEraser = true;
+                }
+                else if (!eraserTip && mUsingTabletEraser)
+                {
+                    if (tool == UBStylusTool::Eraser)
+                        dc->setStylusTool(dc->latestDrawingTool());
+                    mUsingTabletEraser = false;
+                }
+                tool = dc->stylusTool();
+                setToolCursor(tool);
+                mTabletStylusIsPressed = true;
+                scene()->inputDevicePress(position, pressure(), event->modifiers());
+                return event->accept();
+            }
+            if (mTabletStylusIsPressed && event->type() == QEvent::TabletMove)
+            {
+                scene()->inputDeviceMove(position, pressure(), event->modifiers());
+                return event->accept();
+            }
+            if (mTabletStylusIsPressed && event->type() == QEvent::TabletRelease
+                    && event->button() == Qt::LeftButton)
+            {
+                scene()->inputDeviceRelease(static_cast<UBStylusTool::Enum>(tool), event->modifiers());
+                mTabletStylusIsPressed = false;
+                return event->accept();
+            }
+            return event->ignore();
+        }
+    }
+#endif
 
     if (!mUseHighResTabletEvent && dc->stylusTool() != UBStylusTool::Pointer) {
         event->setAccepted (false);

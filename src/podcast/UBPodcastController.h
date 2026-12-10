@@ -76,6 +76,8 @@ class UBPodcastController : public QObject
         QList<QAction*> audioRecordingDevicesActions();
         QList<QAction*> videoSizeActions();
         QList<QAction*> desktopCaptureModeActions();
+        QAction *desktopPenPassthroughAction() const { return mDesktopPenPassthroughAction; }
+        QAction *returnToBoardAction() const { return mReturnToBoardAction; }
 
         enum DesktopCaptureMode
         {
@@ -91,6 +93,7 @@ class UBPodcastController : public QObject
         {
             Stopped = 0, Recording, Paused, Stopping
         };
+        RecordingState recordingState() const { return mRecordingState; }
 
     signals:
 
@@ -184,6 +187,8 @@ class UBPodcastController : public QObject
         void captureFrameUnavailable();
         void completeRecordingRestart(const QString &workingFilePath);
         void updateRecordingAreaIndicator();
+        void setDesktopPenPassthrough(bool enabled);
+        bool desktopPenPassthroughEnabled() const;
 
         static UBPodcastController* sInstance;
 
@@ -246,6 +251,8 @@ class UBPodcastController : public QObject
         QAction* mFullScreenCaptureAction;
         QAction* mAreaCaptureAction;
         QAction* mApplicationWindowCaptureAction;
+        QAction *mDesktopPenPassthroughAction = nullptr;
+        QAction *mReturnToBoardAction = nullptr;
 
         DesktopCaptureMode mDesktopCaptureMode;
         bool mDesktopCapturePrepared;

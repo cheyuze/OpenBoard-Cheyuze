@@ -138,6 +138,13 @@ UBPodcastRecordingPalette::UBPodcastRecordingPalette(QWidget *parent)
 
     addAction(configAction);
 
+    auto *controller = UBPodcastController::instance();
+    const QList<QAction *> desktopActions {controller->desktopPenPassthroughAction(),
+                                           controller->returnToBoardAction()};
+    for (QAction *action : desktopActions)
+        if (action)
+            addAction(action);
+
     const QString buttonStyle = QStringLiteral(
         "QToolButton { background: transparent; border: 1px solid transparent; "
         "border-radius: 10px; padding: 6px; }"
@@ -160,6 +167,24 @@ UBPodcastRecordingPalette::UBPodcastRecordingPalette(QWidget *parent)
             button->setCursor(Qt::ArrowCursor);
             button->setAccessibleName(action->text());
         }
+    }
+    for (QAction *action : desktopActions)
+    {
+        if (!action)
+            continue;
+        auto *button = getButtonFromAction(action);
+        button->setObjectName(action->objectName() + QStringLiteral("Button"));
+        button->setToolButtonStyle(Qt::ToolButtonTextOnly);
+        button->setMinimumSize(72, 40);
+        button->setStyleSheet(buttonStyle + QStringLiteral(
+            "QToolButton { border-color: #d7e0ef; color: #202936; padding: 6px 10px; }"
+            "QToolButton:checked { color: #1d4ed8; }"
+            "QToolButton:focus { border-color: #2563eb; }"
+            "QToolButton:disabled { color: #718096; }"));
+        button->setFocusPolicy(Qt::StrongFocus);
+        button->setAccessibleName(action == controller->desktopPenPassthroughAction()
+                ? QStringLiteral("仅录制（手写板直通）") : action->text());
+        button->setVisible(action->isVisible());
     }
 
     mAudioSourceMenu = new QMenu(QStringLiteral("声音来源"), this);
@@ -254,7 +279,6 @@ UBPodcastRecordingPalette::UBPodcastRecordingPalette(QWidget *parent)
             menu->addMenu(mSpeakerMenu);
             menu->addSeparator();
             menu->addMenu(mCameraMenu);
-
             tb->setMenu(menu);
         }
     }
@@ -280,6 +304,21 @@ void UBPodcastRecordingPalette::recordingStateChanged(UBPodcastController::Recor
     const QSignalBlocker pauseBlocker(pauseAction);
     mRestartAction->setEnabled(state == UBPodcastController::Recording
             || state == UBPodcastController::Paused);
+    const bool idle = state == UBPodcastController::Stopped;
+    const QString unavailableHint = state == UBPodcastController::Stopping
+            ? QStringLiteral("请等待视频处理和保存结束")
+            : QStringLiteral("请先结束录制");
+    auto *controller = UBPodcastController::instance();
+    if (auto *action = controller->desktopPenPassthroughAction())
+    {
+        action->setEnabled(idle);
+        action->setToolTip(idle
+                ? QStringLiteral("仅录制（手写板直通）：在目标应用里书写。再次点击恢复 OpenBoard 批注。")
+                : unavailableHint);
+    }
+    controller->returnToBoardAction()->setEnabled(idle);
+    controller->returnToBoardAction()->setToolTip(idle
+            ? QStringLiteral("返回当前白板页面") : unavailableHint);
 
     if (state == UBPodcastController::Recording)
     {

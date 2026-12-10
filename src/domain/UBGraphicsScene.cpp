@@ -2695,6 +2695,26 @@ void UBGraphicsScene::clearContent(clearCase pCase)
     }
 
     setDocumentUpdated();
+    refreshContentViews();
+}
+
+void UBGraphicsScene::refreshContentViews()
+{
+    updateSelectionFrame();
+    // Null invalidates all layers, including areas outside nominal paper and
+    // item bounds on the unbounded canvas. Do not wait for a wheel/expose.
+    invalidate(QRectF(), QGraphicsScene::AllLayers);
+    for (QGraphicsView* view : views())
+    {
+        QWidget* viewport = view->viewport();
+        if (!viewport || !viewport->isVisible())
+            continue;
+        view->resetCachedContent();
+        viewport->repaint();
+        // Coalesced follow-up after Qt commits deferred item geometry.
+        // No event pumping/reentrancy and no per-frame repaint timer.
+        viewport->update();
+    }
 }
 
 void UBGraphicsScene::saveWidgetSnapshots()

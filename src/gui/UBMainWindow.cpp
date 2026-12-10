@@ -187,6 +187,14 @@ void UBMainWindow::resizeEvent(QResizeEvent* event)
 
 void UBMainWindow::closeEvent(QCloseEvent *event)
 {
+    // QApplication::quit() closes top-level windows before ending exec().
+    // Once the application's save/exit path has begun, do not veto that close
+    // or route it back into closing() (whose reentrancy guard then returns).
+    if (UBApplication::isClosing)
+    {
+        event->accept();
+        return;
+    }
     event->ignore();
     emit closeEvent_Signal(event);
 }

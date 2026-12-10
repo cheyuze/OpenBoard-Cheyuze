@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>OpenBoard 2.0.0 · 体验优化</title>
+    <title>OpenBoard 2.0.1 · 图片插入体验优化&amp;屏幕录制功能优化</title>
     <style>
         * { box-sizing: border-box; }
         html, body { width: 100%; min-height: 100%; margin: 0; }
@@ -48,9 +48,9 @@
         </defs>
     </svg>
     <section class="hero">
-        <span class="version">车厘子定制版 · 2.0.0</span>
-        <h1>体验优化</h1>
-        <p>集中优化日常讲题操作：形状编辑更直观，阴影标注更顺手，细线选择与工具栏操作更清晰。默认新建无边白布，保留已有文档、页面格式与录制功能。</p>
+        <span class="version">车厘子定制版 · 2.0.1</span>
+        <h1>图片插入体验优化&amp;屏幕录制功能优化</h1>
+        <p>插入图片后即刻显示；窗口录制支持点选与预览，直播讲题时也能直接在直播端书写。</p>
     </section>
 
     <a class="contact" href="yach://yach.zhiyinlou.com/session/p2p?sessionid=285108440437788672" title="通过知音楼联系车禹泽">
@@ -72,20 +72,20 @@
     </a>
 
     <h2 class="section-title">本版主要更新</h2>
-    <section class="updates" aria-label="2.0.0 更新内容">
-        <article class="item"><span class="icon" aria-hidden="true"><svg><use href="#layout"/></svg></span><h2>工具栏与操作框更统一</h2><p>统一图标、文字与对齐，形状采用清晰的编辑控件；“更多”改为竖向列表，不再挤出第二行工具栏。</p></article>
-        <article class="item"><span class="icon" aria-hidden="true"><svg><use href="#image"/></svg></span><h2>图片跟随指针，笔迹在上</h2><p>粘贴位置跟随画布中的鼠标焦点；图片默认在笔迹下方，选中不改变层级，右键可手动调整。</p></article>
-        <article class="item"><span class="icon" aria-hidden="true"><svg><use href="#layers"/></svg></span><h2>圆心绘圆，直线端点编辑</h2><p>按下位置作为圆心，拖动改变半径；直线用两端控制点调整长短和方向，另保留椭圆绘制。</p></article>
-        <article class="item"><span class="icon" aria-hidden="true"><svg><use href="#notes"/></svg></span><h2>三种方式添加阴影</h2><p>支持圈选、点击识别和逐点闭合多边形。预设颜色与浓度后直接填充，可连续标注，也可撤销。</p></article>
-        <article class="item"><span class="icon" aria-hidden="true"><svg><use href="#desktop"/></svg></span><h2>默认无边全屏白布</h2><p>新建白板默认无边模式，仍可选 16:9 或 4:3 并记住选择。已有页面及导入的 PDF/PPT 保持原格式。</p></article>
-        <article class="item"><span class="icon" aria-hidden="true"><svg><use href="#workbench"/></svg></span><h2>细线与形状更容易选中</h2><p>选择工具悬停形状时显示小手，细线附近更容易点中；实际线宽不变，端点和缩放光标保持明确。</p></article>
+    <section class="updates" aria-label="2.0.1 更新内容">
+        <article class="item"><span class="icon" aria-hidden="true"><svg><use href="#image"/></svg></span><h2>图片插入即刻显示</h2><p>粘贴、导入图片或清屏后立即刷新，无边白布平移后也不需要滚动。剪贴板优先使用已有图片。</p></article>
+        <article class="item"><span class="icon" aria-hidden="true"><svg><use href="#desktop"/></svg></span><h2>窗口点选与预览</h2><p>鼠标悬停高亮并单击选窗，录前先看预览。从列表选择和取消也可以直接点击。</p></article>
+        <article class="item"><span class="icon" aria-hidden="true"><svg><use href="#layout"/></svg></span><h2>高缩放和选区手写</h2><p>修复窗口画面只出现在左上角的问题。选区支持手写笔拖选，框选后可继续批注。</p></article>
+        <article class="item"><span class="icon" aria-hidden="true"><svg><use href="#layers"/></svg></span><h2>直播端手写直通</h2><p>录制条打开「仅录制」后可在直播软件上直接书写；关闭后恢复 OpenBoard 批注。</p></article>
+        <article class="item"><span class="icon" aria-hidden="true"><svg><use href="#workbench"/></svg></span><h2>一键返回白板</h2><p>在未录制时，可从桌面录制条回到原白板和页面，不必先恢复左侧工具条。</p></article>
+        <article class="item"><span class="icon" aria-hidden="true"><svg><use href="#notes"/></svg></span><h2>关闭即保存退出</h2><p>右上角 × 保存白板后退出，托盘入口仍保留；录制、暂停和保存视频时不会误退出。</p></article>
     </section>
 
     <a class="contact" href="https://xiwang.cheyuze.top" title="在默认浏览器打开教学培训工作台">
         <span class="contact-main"><span class="contact-name">教学培训工作台</span><span class="contact-meta">常用教学工具与培训资源 · xiwang.cheyuze.top</span></span>
         <span class="contact-action">打开工作台 ›</span>
     </a>
-    <p class="notice">每个新版本首次启动展示本页一次，随后尊重“下次显示”设置。需求反馈表与工作台在默认浏览器打开；百度网盘由维护者手动同步，请核对版本。本轮未修改录制计时、采集、编码与音频核心；隔离回归不能穷尽实体设备和驱动的所有情况，重要授课前请使用实际设备短片试录。</p>
+    <p class="notice">每个新版本首次启动展示本页一次，随后尊重“下次显示”设置。需求反馈表与工作台在默认浏览器打开；百度网盘由维护者手动同步，请核对版本。已通过合成录制、暂停继续、MP4 保存和长时编码回归，重要授课前请用实际设备短片试录。</p>
 
     <footer>
         本软件为基于 OpenBoard 开源项目的非官方定制版本；OpenBoard 原版权及 GNU GPL v3 开源许可证声明继续保留。

@@ -33,6 +33,7 @@
 #include <QtXml>
 #include <QFontDatabase>
 #include <QStyleFactory>
+#include <QSystemTrayIcon>
 
 #include "frameworks/UBPlatformUtils.h"
 #include "frameworks/UBFileSystemUtils.h"
@@ -55,6 +56,7 @@
 
 #include "document/UBDocumentController.h"
 #include "document/UBDocumentProxy.h"
+#include "domain/UBGraphicsScene.h"
 
 #include "gui/UBMainWindow.h"
 #include "gui/UBResources.h"
@@ -417,6 +419,7 @@ int UBApplication::exec(const QString& pFileToImport)
     // on the compact recording palette.
     QMenu *desktopCaptureMenu = new QMenu(mainWindow);
     UBPodcastController *podcastController = UBPodcastController::instance();
+    setupSystemTray();
     const QList<QAction*> desktopCaptureActions =
             podcastController->desktopCaptureModeActions();
     foreach (QAction *captureAction, desktopCaptureActions)
@@ -585,14 +588,96 @@ void UBApplication::toolBarDisplayTextChanged(QVariant display)
 
 void UBApplication::closeEvent(QCloseEvent *event)
 {
-    Q_UNUSED(event);
-
+    // Let the shared exit path save first, then close all windows together.
+    // The system tray is an optional entrance, not a destination for Close.
+    event->ignore();
     closing();
+}
+
+void UBApplication::setupSystemTray()
+{
+#ifdef Q_OS_WIN
+    if (mSystemTray)
+        return;
+    mSystemTray = new QSystemTrayIcon(windowIcon(), this);
+    mSystemTray->setObjectName("ubSystemTray");
+    mSystemTray->setToolTip(tr("OpenBoard — 双击打开"));
+    auto* menu = new QMenu(mainWindow);
+    menu->setObjectName("ubSystemTrayMenu");
+    auto* open = menu->addAction(tr("打开 OpenBoard"));
+    open->setObjectName("ubTrayOpen");
+    connect(open, &QAction::triggered, this, &UBApplication::restoreFromTray);
+    menu->addSeparator();
+    auto* exit = menu->addAction(tr("退出"));
+    exit->setObjectName("ubTrayExit");
+    connect(exit, &QAction::triggered, this, &UBApplication::closing);
+    connect(UBPodcastController::instance(), &UBPodcastController::recordingStateChanged,
+            exit, [exit](UBPodcastController::RecordingState state) {
+        const bool stopped = state == UBPodcastController::Stopped;
+        exit->setEnabled(stopped);
+        exit->setText(stopped ? tr("退出") : tr("退出（请先结束录制）"));
+    });
+    mSystemTray->setContextMenu(menu);
+    connect(mSystemTray, &QSystemTrayIcon::activated, this,
+            [this](QSystemTrayIcon::ActivationReason reason) {
+        if (reason == QSystemTrayIcon::DoubleClick)
+            restoreFromTray();
+    });
+    // Qt re-registers this icon if Explorer/the notification area restarts.
+    mSystemTray->show();
+    connect(this, &QCoreApplication::aboutToQuit, mSystemTray, &QSystemTrayIcon::hide);
+#endif
+}
+
+void UBApplication::restoreFromTray()
+{
+    if (isClosing || !mainWindow || !applicationController)
+        return;
+    if (QWidget* modal = activeModalWidget())
+    {
+        modal->raise();
+        modal->activateWindow();
+        return;
+    }
+    if (applicationController->isShowingDesktop())
+        applicationController->showBoard();
+    else
+    {
+        // Preserve the selected document/page, history view and maximization.
+        mainWindow->setWindowState(mainWindow->windowState() & ~Qt::WindowMinimized);
+        mainWindow->show();
+    }
+    mainWindow->raise();
+    mainWindow->activateWindow();
+    if (boardController && boardController->activeScene())
+        boardController->activeScene()->refreshContentViews();
 }
 
 void UBApplication::closing()
 {
+    if (isClosing)
+        return;
+#ifdef Q_OS_WIN
+    if (QWidget *modal = activeModalWidget())
+    {
+        modal->raise();
+        modal->activateWindow();
+        return;
+    }
+    // Check the recorder itself, not a tray item's enabled state. This also
+    // protects the recording if the notification area is unavailable.
+    const auto recordingState = UBPodcastController::instance()->recordingState();
+    if (recordingState != UBPodcastController::Stopped)
+    {
+        showMessage(recordingState == UBPodcastController::Stopping
+                ? tr("请完成视频处理和保存，再退出 OpenBoard。")
+                : tr("请先结束录制，再退出 OpenBoard。"));
+        return;
+    }
+#endif
     isClosing = true;
+    if (mSystemTray)
+        mSystemTray->hide();
 
     if (UBSettings::settings()->emptyTrashForOlderDocuments->get().toBool())
     {
@@ -615,7 +700,9 @@ void UBApplication::closing()
 
     UBSettings::settings()->appToolBarPositionedAtTop->set(mainWindow->toolBarArea(mainWindow->boardToolBar) == Qt::TopToolBarArea);
 
-    quit();
+    // A native close event can be the caller. Let it unwind before Qt
+    // dispatches the final close events for every top-level window.
+    QTimer::singleShot(0, this, [] { QCoreApplication::quit(); });
 }
 
 

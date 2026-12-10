@@ -54,6 +54,7 @@ class UBApplicationController;
 class UBDisplayManager;
 class UBDocumentController;
 class UBMainWindow;
+class QSystemTrayIcon;
 
 class UBApplication : public SingleApplication
 {
@@ -134,12 +135,15 @@ class UBApplication : public SingleApplication
     private slots:
 
         void closing();
+        void restoreFromTray();
 //#ifdef Q_OS_OSX // for some reason this is not compiled if the ifdef is uncommented
         void showMinimized();
 //#endif
         void onScreenCountChanged(int newCount);
 
     private:
+        void setupSystemTray();
+        QSystemTrayIcon* mSystemTray = nullptr;
         enum class PointerInputDevice
         {
             Unknown,

@@ -28,6 +28,7 @@
 
 
 #include "UBBoardController.h"
+#include <QScopeGuard>
 
 #include <QtWidgets>
 
@@ -2741,6 +2742,7 @@ UBItem *UBBoardController::downloadFinished(bool pSuccess, QUrl sourceUrl, QUrl 
             UBDrawingController::drawingController()->setStylusTool(UBStylusTool::Selector);
         }
 
+        mActiveScene->refreshContentViews();
         return pixItem;
     }
     else if (UBMimeType::VectorImage == itemMimeType)
@@ -2762,6 +2764,7 @@ UBItem *UBBoardController::downloadFinished(bool pSuccess, QUrl sourceUrl, QUrl 
             UBDrawingController::drawingController()->setStylusTool(UBStylusTool::Selector);
         }
 
+        mActiveScene->refreshContentViews();
         return svgItem;
     }
     else if (UBMimeType::AppleWidget == itemMimeType) //mime type invented by us :-(
@@ -3494,7 +3497,12 @@ void UBBoardController::lastWindowClosed()
     {
         if (initialDocumentScene() && initialDocumentScene()->document())
         {
-            if (initialDocumentScene()->isEmpty() && (initialDocumentScene()->document()->documentDate() == initialDocumentScene()->document()->lastUpdate()))
+            // Only discard an unused single-page startup document. The first
+            // page may still be blank after later pages have been created;
+            // timestamps can also compare equal within the same clock tick.
+            if (initialDocumentScene()->document()->pageCount() == 1
+                    && initialDocumentScene()->isEmpty()
+                    && (initialDocumentScene()->document()->documentDate() == initialDocumentScene()->document()->lastUpdate()))
             {
                 // intial scene or document have not been modified at all, so we can delete the document.
                 UBPersistenceManager::persistenceManager()->deleteDocument(initialDocumentScene()->document());
@@ -4129,6 +4137,10 @@ bool zLevelLessThan( UBItem* s1, UBItem* s2)
 
 void UBBoardController::processMimeData(const QMimeData* pMimeData, const QPointF& pPos)
 {
+    const auto refresh = qScopeGuard([this]() {
+        if (mActiveScene)
+            mActiveScene->refreshContentViews();
+    });
     if (pMimeData->hasFormat(UBApplication::mimeTypeUniboardPageItem))
     {
         const UBMimeDataGraphicsItem* mimeData = qobject_cast <const UBMimeDataGraphicsItem*>(pMimeData);
@@ -4162,7 +4174,9 @@ void UBBoardController::processMimeData(const QMimeData* pMimeData, const QPoint
         }
     }
 
-    if(pMimeData->hasHtml())
+    // Browser/Office copies may advertise remote HTML and local image bytes.
+    // Prefer pixels already available, not an unnecessary remote download.
+    if(!pMimeData->hasImage() && pMimeData->hasHtml())
     {
         QString qsHtml = pMimeData->html();
         QString url = UBApplication::urlFromHtml(qsHtml);
@@ -4174,7 +4188,7 @@ void UBBoardController::processMimeData(const QMimeData* pMimeData, const QPoint
         }
     }
 
-    if (pMimeData->hasUrls())
+    if (!pMimeData->hasImage() && pMimeData->hasUrls())
     {
         QList<QUrl> urls = pMimeData->urls();
 
