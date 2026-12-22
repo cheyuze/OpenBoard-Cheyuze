@@ -32,5 +32,6 @@
     "官网与 GitHub 提供同一安装包。百度网盘由维护者手动同步，请核对版本。"
   ],
   "publishedAt": "2026-12-22",
-  "sourceArchiveUrl": "https://github.com/cheyuze/OpenBoard-Cheyuze/releases/download/v2.1.0/OpenBoard-cheyuze-2.1.0-source.zip"
+  "sourceArchiveUrl": "https://github.com/cheyuze/OpenBoard-Cheyuze/releases/download/v2.1.0/OpenBoard-cheyuze-2.1.0-source.zip",
+  "sourceArchiveSha256": "5afd9710fb45fac22d7753b98e7808267040cc3346c2bb08abcfaeefdf4cade9"
 }
