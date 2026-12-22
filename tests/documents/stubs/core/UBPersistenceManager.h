@@ -13,7 +13,7 @@ public:
     void duplicateDocumentScene(std::shared_ptr<UBDocumentProxy> proxy, int) { ++proxy->count; }
     void moveSceneToIndex(std::shared_ptr<UBDocumentProxy>, int, int) {}
     void copyDocumentScene(std::shared_ptr<UBDocumentProxy>, int, std::shared_ptr<UBDocumentProxy> to, int) { if (!copyFails) ++to->count; }
-    void insertDocumentSceneAt(std::shared_ptr<UBDocumentProxy> proxy, std::shared_ptr<UBGraphicsScene>, int, bool, bool) { ++proxy->count; }
+    void insertDocumentSceneAt(std::shared_ptr<UBDocumentProxy> proxy, std::shared_ptr<UBGraphicsScene>, int, bool = true, bool = false) { ++proxy->count; }
     std::shared_ptr<UBGraphicsScene> createDocumentSceneAt(std::shared_ptr<UBDocumentProxy> proxy, int, bool) { ++proxy->count; return std::make_shared<UBGraphicsScene>(); }
     void persistDocumentScene(std::shared_ptr<UBDocumentProxy>, std::shared_ptr<UBGraphicsScene>, int, bool, bool) {}
     void documentSceneDeleted(std::shared_ptr<UBDocumentProxy>, int) {}

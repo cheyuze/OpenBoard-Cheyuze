@@ -48,6 +48,41 @@
 
 #include "core/memcheck.h"
 
+QRectF UBThumbnailAdaptor::previewRect(UBGraphicsScene* scene, qreal ratio)
+{
+    if (!scene->property("borderlessPage").toBool() || ratio <= 0)
+        return scene->normalizedSceneRect(ratio);
+
+    // Board thumbnails and saved history thumbnails must frame the same
+    // content. Never include an empty rectangle at the nominal page origin.
+    QRectF area = scene->annotationsBoundingRect();
+    if (!area.isValid())
+        return scene->normalizedSceneRect(ratio);
+
+    const auto state = scene->viewState();
+    const QSizeF page = scene->nominalSize();
+    const QSizeF window = page / qMax(state.zoomFactor, 0.01);
+    QRectF recent(QPointF(), window);
+    recent.moveCenter(state.mLastSceneCenter);
+    if ((area.width() > window.width() * 2 || area.height() > window.height() * 2)
+            && area.intersects(recent)) {
+        // A sparse board may have a large blank gap between two problems.
+        // Use the last lesson area only if there is real content there.
+        for (auto* item : scene->items(recent, Qt::IntersectsItemBoundingRect)) {
+            if (item->isVisible() && !item->parentItem()
+                    && item->data(UBGraphicsItemData::ItemLayerType).toInt() < UBItemLayerType::Tool) {
+                area = recent;
+                break;
+            }
+        }
+    }
+    const auto center = area.center();
+    const double width = qMax(page.width() * 0.25, qMax(area.width(), area.height() * ratio) * 1.12);
+    area.setSize(QSizeF(width, width / ratio));
+    area.moveCenter(center);
+    return area;
+}
+
 void UBThumbnailAdaptor::generateMissingThumbnails(std::shared_ptr<UBDocumentProxy> proxy)
 {
     int existingPageCount = proxy->pageCount();
@@ -143,7 +178,7 @@ void UBThumbnailAdaptor::persistScene(std::shared_ptr<UBDocumentProxy> proxy, st
         qreal nominalWidth = pScene->nominalSize().width();
         qreal nominalHeight = pScene->nominalSize().height();
         qreal ratio = nominalWidth / nominalHeight;
-        QRectF sceneRect = pScene->normalizedSceneRect(ratio);
+        QRectF sceneRect = previewRect(pScene.get(), ratio);
 
         qreal width = UBSettings::maxThumbnailWidth;
         qreal height = width / ratio;

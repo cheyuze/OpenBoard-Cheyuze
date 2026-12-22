@@ -162,6 +162,7 @@ class UBFeaturesListView : public QListView
 
 public:
     UBFeaturesListView( QWidget* parent=0, const char* name="UBFeaturesListView" );
+    void setThumbnailExtent(int value);
     virtual ~UBFeaturesListView() {;}
 
 protected:
@@ -392,7 +393,7 @@ public:
     //bool insertRows(int row, int count, const QModelIndex &parent = QModelIndex());
     //bool insertRow(int row, const QModelIndex &parent = QModelIndex());
 
-    void moveData(const UBFeature &source, const UBFeature &destination, Qt::DropAction action, bool deleteManualy = false);
+    bool moveData(const UBFeature &source, const UBFeature &destination, Qt::DropAction action, bool deleteManualy = false);
     Qt::DropActions supportedDropActions() const { return Qt::MoveAction | Qt::CopyAction; }
     Qt::DropActions supportedDragActions() const { return Qt::MoveAction | Qt::CopyAction; }
 
@@ -445,26 +446,19 @@ class UBFeaturesItemDelegate : public QStyledItemDelegate
 {
     Q_OBJECT
 public:
-    UBFeaturesItemDelegate(QObject *parent = 0, const QListView *lw = 0) : QStyledItemDelegate(parent) { listView = lw; }
-    ~UBFeaturesItemDelegate() {}
-    //UBFeaturesItemDelegate(const QListView *lw = 0) { listView = lw; };
-    //void paint(QPainter *painter, const QStyleOptionViewItem &option, const QModelIndex &index) const;
-    //QSize sizeHint(const QStyleOptionViewItem &option, const QModelIndex &index) const;
-    virtual QString    displayText ( const QVariant & value, const QLocale & locale ) const;
-private:
-    const QListView *listView;
+    explicit UBFeaturesItemDelegate(QObject *parent) : QStyledItemDelegate(parent) {}
+    void paint(QPainter *, const QStyleOptionViewItem &, const QModelIndex &) const override;
+    QSize sizeHint(const QStyleOptionViewItem &, const QModelIndex &) const override;
+    QString displayText(const QVariant &, const QLocale &) const override;
 };
 
 class UBFeaturesPathItemDelegate : public QStyledItemDelegate
 {
     Q_OBJECT
 public:
-    UBFeaturesPathItemDelegate(QObject *parent = 0);
-    ~UBFeaturesPathItemDelegate();
-    virtual QString    displayText ( const QVariant & value, const QLocale & locale ) const;
-    void paint( QPainter *painter, const QStyleOptionViewItem &option, const QModelIndex &index) const;
-private:
-    QPixmap *arrowPixmap;
+    explicit UBFeaturesPathItemDelegate(QObject *parent) : QStyledItemDelegate(parent) {}
+    void paint(QPainter *, const QStyleOptionViewItem &, const QModelIndex &) const override;
+    QSize sizeHint(const QStyleOptionViewItem &, const QModelIndex &) const override { return QSize(90, 34); }
 };
 
 

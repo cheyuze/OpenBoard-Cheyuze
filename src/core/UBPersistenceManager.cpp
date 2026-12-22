@@ -86,6 +86,7 @@ UBPersistenceManager::UBPersistenceManager(QObject *pParent)
     : QObject(pParent)
     , mHasPurgedDocuments(false)
     , mIsWorkerFinished(false)
+    , mIsApplicationClosing(false)
     , mReplaceDialogReturnedReplaceAll(false)
     , mReplaceDialogReturnedCancel(false)
 {
@@ -738,7 +739,7 @@ std::shared_ptr<UBDocumentProxy> UBPersistenceManager::duplicateDocument(std::sh
     // regenerate scenes UUIDs
     for(int i = 0; i < pDocumentProxy->pageCount(); i++)
     {
-        UBSvgSubsetAdaptor::setSceneUuid(pDocumentProxy, i, QUuid::createUuid());
+        UBSvgSubsetAdaptor::setSceneUuid(copy, i, QUuid::createUuid());
     }
 
     foreach(QString key, pDocumentProxy->metaDatas().keys())
@@ -853,6 +854,9 @@ void UBPersistenceManager::deleteDocumentScenes(std::shared_ptr<UBDocumentProxy>
 
 void UBPersistenceManager::duplicateDocumentScene(std::shared_ptr<UBDocumentProxy> proxy, int index)
 {
+    if (!proxy || index < 0 || index >= proxy->pageCount())
+        return;
+
     checkIfDocumentRepositoryExists();
 
     auto scene = UBApplication::boardController->activeScene();
@@ -864,17 +868,22 @@ void UBPersistenceManager::duplicateDocumentScene(std::shared_ptr<UBDocumentProx
         persistDocumentScene(proxy, scene, page, false, true);
     }
 
+    // Read an independent copy before moving any files. In a recovered
+    // document a thumbnail is not proof that its source can still be read.
+    scene = UBSvgSubsetAdaptor::loadScene(proxy, index);
+    if (!scene)
+    {
+        UBApplication::showMessage(QStringLiteral("第 %1 页缺失或损坏，无法复制。").arg(index + 1));
+        return;
+    }
+    scene->setUuid(QUuid::createUuid());
+
     for (int i = proxy->pageCount(); i > index + 1; i--)
     {
         renamePage(proxy, i - 1 , i);
 
         mSceneCache.moveScene(proxy, i - 1, i);
     }
-
-    copyPage(proxy, index , index + 1);
-
-    //TODO: write a proper way to handle object on disk
-    scene = loadDocumentScene(proxy, index + 1);
 
     foreach(QGraphicsItem* item, scene->items())
     {
@@ -1093,7 +1102,7 @@ std::shared_ptr<UBGraphicsScene> UBPersistenceManager::loadDocumentScene(std::sh
     auto scene = mSceneCache.value(proxy, sceneIndex);
     qDebug() << "loadDocumentScene: got result from cache";
 
-    if (cacheNeighboringScenes)
+    if (cacheNeighboringScenes && scene && !UBApplication::isClosing)
     {
         if(sceneIndex + 1 < proxy->pageCount() &&  !mSceneCache.contains(proxy, sceneIndex + 1))
             mSceneCache.prepareLoading(proxy,sceneIndex+1);
@@ -1120,6 +1129,9 @@ void UBPersistenceManager::reassignDocProxy(std::shared_ptr<UBDocumentProxy> new
 
 void UBPersistenceManager::persistDocumentScene(std::shared_ptr<UBDocumentProxy> pDocumentProxy, std::shared_ptr<UBGraphicsScene> pScene, const int pSceneIndex, bool isAnAutomaticBackup, bool forceImmediateSaving)
 {
+    if (mIsApplicationClosing || !pScene || !pDocumentProxy)
+        return;
+
     checkIfDocumentRepositoryExists();
 
     if (!isAnAutomaticBackup)
@@ -1132,7 +1144,11 @@ void UBPersistenceManager::persistDocumentScene(std::shared_ptr<UBDocumentProxy>
 
     if(forceImmediateSaving)
     {
-        UBSvgSubsetAdaptor::persistScene(pDocumentProxy, pScene, pSceneIndex);
+        if (!UBSvgSubsetAdaptor::persistScene(pDocumentProxy, pScene, pSceneIndex))
+        {
+            pScene->setModified(true);
+            return;
+        }
     }
     else
     {
@@ -1152,6 +1168,9 @@ void UBPersistenceManager::persistDocumentScene(std::shared_ptr<UBDocumentProxy>
 
 std::shared_ptr<UBDocumentProxy> UBPersistenceManager::persistDocumentMetadata(std::shared_ptr<UBDocumentProxy> pDocumentProxy, bool forceImmediateSaving)
 {
+    if (mIsApplicationClosing || !pDocumentProxy)
+        return pDocumentProxy;
+
     //cleanupDocument(pDocumentProxy);
 
     if (forceImmediateSaving)
@@ -1194,35 +1213,26 @@ void UBPersistenceManager::copyPage(std::shared_ptr<UBDocumentProxy> pDocumentPr
 
 int UBPersistenceManager::sceneCount(const std::shared_ptr<UBDocumentProxy> proxy)
 {
-    const QString pPath = proxy->persistencePath();
-
-    int pageIndex = 0;
-    bool moreToProcess = true;
-    bool addedMissingZeroPage = false;
-
-    while (moreToProcess)
-    {
-        QString fileName = pPath + UBFileSystemUtils::digitFileFormat("/page%1.svg", pageIndex);
-
-        QFile file(fileName);
-
-        if (file.exists())
-        {
-            pageIndex++;
-        }
-        else
-        {
-            moreToProcess = false;
-        }
-    }
-
-    if(pageIndex == 1 && addedMissingZeroPage){
-        // increment is done only to check if there are other pages than the missing zero page
-        // This situation means -> no pages on the document
+    if (!proxy || proxy->persistencePath().isEmpty())
         return 0;
-    }
 
-    return pageIndex;
+    // Preserve the original indices. A missing page must not hide every
+    // subsequent page or cause the next append to overwrite an existing one.
+    const QStringList pages = QDir(proxy->persistencePath()).entryList(
+        { QStringLiteral("page*.svg") }, QDir::Files, QDir::NoSort);
+    int count = 0;
+    for (const QString& name : pages)
+    {
+        bool ok = false;
+        const int index = name.mid(4, name.size() - 8).toInt(&ok);
+        // Ignore backups and implausibly sparse file numbers: a stray file
+        // must not allocate millions of empty thumbnails at startup.
+        if (!ok || index < 0 || index >= pages.size() + 10000 ||
+            name != UBFileSystemUtils::digitFileFormat("page%1.svg", index))
+            continue;
+        count = qMax(count, index + 1);
+    }
+    return count;
 }
 
 QStringList UBPersistenceManager::getSceneFileNames(const QString& folder)
@@ -1334,18 +1344,8 @@ bool UBPersistenceManager::isEmpty(std::shared_ptr<UBDocumentProxy> pDocumentPro
 
     std::shared_ptr<UBGraphicsScene> theSoleScene = UBSvgSubsetAdaptor::loadScene(pDocumentProxy, 0);
 
-    bool empty = false;
-
-    if (theSoleScene)
-    {
-        empty = theSoleScene->isEmpty();
-    }
-    else
-    {
-        empty = true;
-    }
-
-    return empty;
+    // Failure to read a page is not evidence that the document is empty.
+    return theSoleScene && theSoleScene->isEmpty();
 }
 
 bool UBPersistenceManager::addFileToDocument(std::shared_ptr<UBDocumentProxy> pDocumentProxy,

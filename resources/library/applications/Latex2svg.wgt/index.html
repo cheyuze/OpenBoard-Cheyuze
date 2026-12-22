@@ -1,11 +1,13 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="zh-CN">
 	<meta charset="UTF-8">
-	<title>LaTeX2SVG</title>
+	<title>数学公式</title>
 	<meta name="viewport" content="width=device-width,initial-scale=1">
 	<link rel="stylesheet" href="css/main.css" />
 	<body>
-		<textarea id="input" class="input">e^{i\pi} + 1 = 0</textarea> 
+		<label for="input">数学公式 <span>LaTeX</span></label>
+		<textarea id="input" class="input" spellcheck="false">e^{i\pi} + 1 = 0</textarea>
+		<div class="preview">预览<span>将公式拖到白板上</span></div>
 		<div id="output" class="output"></div>
 		<script>
 			MathJax =
@@ -32,29 +34,30 @@
 					output.innerHTML = '';
 
 					let svgElement = texElement.firstElementChild;
-					
+
 					svgElement.setAttribute('width', convertExValueToPxValue(svgElement.getAttribute('width')));
 					svgElement.setAttribute('height', convertExValueToPxValue(svgElement.getAttribute('height')));
 
 					const svgOuterHTML = svgElement.outerHTML;
-					
+
 					const textEncoder = new TextEncoder();
 					const svgBytes = textEncoder.encode(svgOuterHTML);
-					
+
 					let svgString = '';
-					
+
 					for (let i = 0; i < svgBytes.byteLength; i++)
 					{
 						svgString += String.fromCharCode(svgBytes[i]);
 					}
-					
+
 					const base64EncodedSVG = window.btoa(svgString);
-					
+
 					let img = document.createElement('img');
 					img.src = 'data:image/svg+xml;base64,' + base64EncodedSVG;
+					img.alt = input.value;
 					output.appendChild(img);
 				}
-				
+
 				function convertExValueToPxValue(value)
 				{
 					if (value.includes("ex"))

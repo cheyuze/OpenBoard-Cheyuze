@@ -60,7 +60,7 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 [Files]
 ; Keep local diagnostic/backup binaries in the build folder, but never ship
 ; them in the public installer.
-Source: "{#ProductRoot}\*"; DestDir: "{app}"; Excludes: "OpenBoard-before-*.exe,OpenBoard-inuse-backup.exe,OpenBoard-pre-*.exe,OpenBoard-toggle.*,OpenBoard-*test*.exe,OpenBoard-*test*.exp,OpenBoard-*test*.lib,OpenBoard.exp,OpenBoard.lib"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#ProductRoot}\*"; DestDir: "{app}"; Excludes: "OpenBoard-before-*.exe,OpenBoard-inuse-backup.exe,OpenBoard-pre-*.exe,OpenBoard-toggle.*,OpenBoard-*test*.exe,OpenBoard-*test*.exp,OpenBoard-*test*.lib,OpenBoard.exp,OpenBoard.lib,library\library\*,library\applications\AnyEmbed.wgt\*,library\applications\GoogleMaps.wgt\*,library\applications\Html.wgt\*,library\applications\VideoPicker.wgt\*,library\videos\wannaworktogether.mp4"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
 Name: "{group}\OpenBoard 车厘子定制版"; Filename: "{app}\OpenBoard.exe"

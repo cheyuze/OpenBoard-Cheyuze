@@ -31,15 +31,14 @@ public:
     bool isCameraActive() const;
     bool hasFrame() const;
     void setInteractionBounds(const QRect &bounds);
-    bool hasUserAdjustedGeometry() const;
-
-    // Returns the same rounded preview that is displayed on screen.  The
-    // podcast controller composites this image into every recording source,
-    // including native application-window capture.
-    QImage renderedPreview();
+    void setWidthPercent(int percent);
+    // Draw the original camera pixels through the caller's output transform.
+    // Resize grips and the live status light are only for the presenter.
+    void paintFrame(QPainter &painter, const QRectF &target) const;
 
 signals:
     void cameraUnavailable(const QString &message);
+    void widthPercentChanged(int percent);
 
 protected:
     void paintEvent(QPaintEvent *event) override;
@@ -54,11 +53,14 @@ private slots:
     void cameraErrorOccurred();
 
 private:
+    friend class UBRecordingControlsTest;
     void ensureSystemTopMost();
     void clearCameraObjects();
     Qt::Edges resizeEdgesAt(const QPoint &position) const;
     void updateInteractionCursor(const QPoint &position);
-    QRect constrainedGeometry(const QRect &geometry, Qt::Edges resizeEdges) const;
+    void applyLayout();
+    QSize fittedSize(int width) const;
+    QRect insideBounds(QRect rect) const;
 
     QCamera *mCamera;
     QMediaCaptureSession *mCaptureSession;
@@ -70,7 +72,8 @@ private:
     QPoint mDragStartGlobalPosition;
     Qt::Edges mResizeEdges;
     bool mDragging;
-    bool mUserAdjustedGeometry;
+    int mWidthPercent = 16;
+    QPointF mRelativePosition = QPointF(-1, -1);
 };
 
 #endif /* UBCAMERAPREVIEWWINDOW_H_ */

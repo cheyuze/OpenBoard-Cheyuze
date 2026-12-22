@@ -30,6 +30,7 @@
 #include "UBAbstractDrawRuler.h"
 #include <QtSvg>
 #include "core/UB.h"
+#include "core/UBSettings.h"
 #include "gui/UBResources.h"
 #include "domain/UBGraphicsScene.h"
 #include "board/UBDrawingController.h"
@@ -57,9 +58,10 @@ const int UBAbstractDrawRuler::sRoundingRadius = sLeftEdgeMargin / 2;
 UBAbstractDrawRuler::UBAbstractDrawRuler()
     : mShowButtons(false)
     , mAntiScaleRatio(1.0)
+    // SVG restoration constructs tools before the first page becomes active.
+    // Use the page default until the item is attached to its own scene.
+    , sPixelsPerCentimeter(qMax(1, UBSettings::crossSize))
 {
-
-    sPixelsPerCentimeter = UBApplication::boardController->activeScene()->backgroundGridSize();
 }
 
 void UBAbstractDrawRuler::create(QGraphicsItem& item)

@@ -311,7 +311,7 @@ class UBGraphicsScene: public UBCoreGraphicsScene, public UBItem, public std::en
 
         enum RenderingContext
         {
-            Screen = 0, NonScreen, PdfExport, Podcast
+            Screen = 0, NonScreen, PdfExport, Podcast, Overview
         };
 
         void setRenderingContext(RenderingContext pRenderingContext)

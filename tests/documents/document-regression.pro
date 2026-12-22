@@ -18,5 +18,11 @@ HEADERS += $$REPO/src/adaptors/UBImportDocument.h \
     $$REPO/src/gui/UBThumbnailScene.h \
     $$REPO/src/frameworks/UBBackgroundLoader.h
 include($$THIRDPARTY/quazip/quazip.pri)
+# NMake's inline link file corrupts absolute non-ASCII paths. Supply the
+# Windows archive by name via LIB, set by the test runner instead.
+win32:msvc {
+    LIBS -= -lz
+    LIBS += z.lib
+}
 QMAKE_CXXFLAGS += /utf-8
 QMAKE_CFLAGS += /utf-8

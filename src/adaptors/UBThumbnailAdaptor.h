@@ -41,6 +41,7 @@ class UBThumbnailAdaptor //static class
     Q_DECLARE_TR_FUNCTIONS(UBThumbnailAdaptor)
 
 public:
+    static QRectF previewRect(UBGraphicsScene* scene, qreal ratio);
     static QUrl thumbnailUrl(std::shared_ptr<UBDocumentProxy> proxy, int pageIndex);
 
     static void persistScene(std::shared_ptr<UBDocumentProxy> proxy, std::shared_ptr<UBGraphicsScene> pScene, int pageIndex, bool overrideModified = false);

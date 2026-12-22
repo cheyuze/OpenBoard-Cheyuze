@@ -75,12 +75,59 @@ static void tests()
     const QString output=qEnvironmentVariable("OPENBOARD_FILL_TEST_OUTPUT");
     if(!output.isEmpty())main->grab().save(output+"/borderless-image-visible.png");
     board->clearSceneItems();check(!red(displayedPixel(view,sample)),"clear items uses the same immediate visible refresh");
-    // No repaint loop is added to normal writing or idle time.
-    int paints=0;QObject observer;
-    class Counter:public QObject {public:int* value;bool eventFilter(QObject*,QEvent* e)override{if(e->type()==QEvent::Paint)++*value;return false;}} counter;
-    counter.value=&paints;view->viewport()->installEventFilter(&counter);settle();paints=0;
-    QEventLoop idle;QTimer::singleShot(150,&idle,&QEventLoop::quit);idle.exec();
-    check(paints==0,"idle canvas has no continuous refresh timer");
+    // The overview batches a scene change for 180ms. Qt may also repaint
+    // the backing store directly beneath that translucent child. That one
+    // co-paint must not escape its actual bounds or turn into an idle loop.
+    auto *overview=main->findChild<QWidget*>("ubBoardOverview");
+    check(overview && overview->isVisible(),"borderless overview active during refresh test");
+    class Counter : public QObject {
+    public:
+        QWidget *canvas=nullptr;
+        QList<QRect> damage;
+        int overviewPaints=0;
+        void reset() { damage.clear(); overviewPaints=0; }
+        bool eventFilter(QObject* object, QEvent* event) override {
+            if (event->type()==QEvent::Paint) {
+                if (object==canvas) damage.append(static_cast<QPaintEvent*>(event)->rect());
+                else ++overviewPaints;
+            }
+            return false;
+        }
+    } counter;
+    counter.canvas=view->viewport();
+    counter.canvas->installEventFilter(&counter);
+    overview->installEventFilter(&counter);
+    auto observe=[&](int ms) {
+        QEventLoop idle;
+        QTimer::singleShot(ms,&idle,&QEventLoop::quit);
+        idle.exec();
+    };
+    settle();
+    counter.reset();
+    observe(300);
+    const QRect footprint(counter.canvas->mapFromGlobal(overview->mapToGlobal(QPoint())), overview->size());
+    qInfo()<<"Refresh after clear: overview paints"<<counter.overviewPaints<<"viewport damage"<<counter.damage;
+    check(counter.overviewPaints<=1 && counter.damage.size()<=counter.overviewPaints
+          && (counter.damage.isEmpty() || footprint.contains(counter.damage.first())),
+          "only the single pending thumbnail update may touch pixels under the overview");
+    counter.reset();
+    observe(1100);
+    check(counter.damage.isEmpty() && !counter.overviewPaints,"idle canvas and overview have no continuous refresh timer");
+
+    // Preserve the original 150ms zero-damage check without a pending thumbnail.
+    auto *collapse=overview->findChild<QToolButton*>("ubOverviewToggle");
+    check(collapse && collapse->isVisible(),"can collapse the overview before another paste");
+    collapse->click();
+    settle();
+    movePointer(view->viewport(),sample);
+    board->paste();
+    check(red(displayedPixel(view,sample)),"paste still immediate with collapsed overview");
+    board->clearSceneItems();
+    check(!red(displayedPixel(view,sample)),"clear still immediate with collapsed overview");
+    settle();
+    counter.reset();
+    observe(150);
+    check(counter.damage.isEmpty() && !counter.overviewPaints,"idle canvas has no continuous refresh timer");
     if(!output.isEmpty())main->grab().save(output+"/borderless-image-cleared.png");
     std::cout<<"PASS "<<checks<<" image backing-store refresh checks"<<std::endl;
 }

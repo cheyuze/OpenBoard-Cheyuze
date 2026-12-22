@@ -1,0 +1,67 @@
+/* Shared chrome for the two built-in activity templates. The scene,
+   hit targets, answers and state colors are owned by each exercise. */
+body, #ubwidget, #toolbar, .body_table {
+    font-family: "Segoe UI", "Microsoft YaHei UI", sans-serif;
+    scrollbar-color: #93a4ba #f1f5fb;
+    scrollbar-width: thin;
+}
+body.theme-pad #ubwidget, body.theme-slate #ubwidget {
+    border-image: none;
+    border: 1px solid #cbd6e5;
+    border-radius: 12px;
+}
+body #ubwidget #toolbar, body .body_table .b_top_center,
+body .body_table .b_top_left, body .body_table .b_top_right {
+    background: #f7f9fc !important;
+    text-shadow: none;
+    color: #203046;
+}
+body #ubwidget #toolbar {
+    box-sizing: border-box;
+    padding: 0 12px;
+    height: 44px;
+    border-bottom: 1px solid #cbd6e5;
+}
+body .body_table :is(.b_top_left, .b_center_left, .b_bottom_left,
+                      .b_top_right, .b_center_right, .b_bottom_right) {
+    width: 12px;
+}
+body .body_table :is(.b_center_left, .b_center_right, .b_bottom_center,
+                      .b_bottom_left, .b_bottom_right) {
+    background: #f7f9fc !important;
+}
+body .body_table :is(.b_bottom_left, .b_bottom_center, .b_bottom_right) { height: 12px; }
+body .body_table .b_top_center { height: 46px; }
+body #ubwidget #toolbar .title, body .body_table #wgt_name {
+    font: 600 16px/32px "Microsoft YaHei UI", sans-serif;
+    color: #203046 !important;
+    text-shadow: none !important;
+    white-space: nowrap;
+    height: 32px;
+}
+body .body_table #wgt_name { margin: 6px 0; }
+body #ubwidget #toolbar button, body .body_table :is(#wgt_edit, #wgt_display, #wgt_reload, #wgt_help) {
+    font: 500 13px/30px "Microsoft YaHei UI", sans-serif;
+    color: #334155 !important;
+    background: white !important;
+    text-shadow: none !important;
+    box-sizing: border-box;
+    border-radius: 7px;
+    border: 1px solid #cbd6e5;
+    height: 32px;
+    padding: 0 11px;
+    margin: 0 0 0 6px;
+    cursor: pointer;
+}
+body .body_table :is(#wgt_edit, #wgt_display, #wgt_reload, #wgt_help) { margin: 6px 0 6px 6px; }
+body #ubwidget #toolbar button span { line-height: 30px; }
+body #ubwidget #toolbar button:is(:hover, [role="view"]),
+body .body_table :is(#wgt_display, #wgt_edit:hover, #wgt_reload:hover, #wgt_help:hover) {
+    background: #eaf1ff !important;
+    border-color: #9cbbfb;
+    color: #1d4ed8 !important;
+}
+#toolbar button:focus-visible, #parameters :focus-visible { outline: 2px solid #2563eb; }
+#parameters { background: #f3f7ff; color: #203046; }
+#parameters label { font-style: normal; }
+#parameters :is(input,select) { border-radius: 6px; border: 1px solid #becce0; box-shadow: none; }

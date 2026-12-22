@@ -120,7 +120,10 @@ void UBDocument::deletePages(QList<int> indexes)
 
 void UBDocument::duplicatePage(int index)
 {
+    const int previousCount = mProxy->pageCount();
     UBPersistenceManager::persistenceManager()->duplicateDocumentScene(mProxy, index);
+    if (mProxy->pageCount() != previousCount + 1)
+        return;
 
     insertPageName(index + 1, pageName(index));
     mThumbnailScene->insertThumbnail(index + 1);

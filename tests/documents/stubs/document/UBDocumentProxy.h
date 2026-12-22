@@ -12,4 +12,8 @@ public:
     QString path;
     int count;
 };
-class UBGraphicsScene {};
+class UBGraphicsScene {
+public:
+    void enableUndoRedoStack() { undoEnabled = true; }
+    bool undoEnabled = false;
+};

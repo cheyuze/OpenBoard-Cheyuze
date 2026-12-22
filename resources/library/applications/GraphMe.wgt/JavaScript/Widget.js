@@ -4,6 +4,7 @@ var listeServeurs = [
 ];
 
 var widget = {
+	initialized: false,
 	init: function(){
 // 		try{
 			document.getElementById('inputRapide').value = "";
@@ -30,6 +31,7 @@ var widget = {
 			editorPreview.init();
 			display3D.checkCouleurs3D();
 			loadOptions();
+			this.initialized = true;
 			
 			if(!fonction3D){
 				if(fct.list.length == 0){
@@ -85,6 +87,9 @@ var widget = {
 	},
 	
 	resize: function(){
+		// Qt can resize its embedded view before the graph controls exist.
+		// init() reads the actual size once the document has finished loading.
+		if (!this.initialized) return;
 		if(fonction3D){
 			display3D.init();
 			display3D.draw();

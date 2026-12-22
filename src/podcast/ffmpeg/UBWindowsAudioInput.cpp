@@ -428,6 +428,23 @@ void UBWindowsAudioInput::drain()
     if (!problem.isEmpty()) { d->timer.stop(); emit error(problem); }
 }
 
+QString UBWindowsAudioInput::defaultDeviceName(bool microphone)
+{
+    QString name;
+    const HRESULT com = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    {
+        ComPtr<IMMDeviceEnumerator> enumerator;
+        if (SUCCEEDED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL,
+                                      IID_PPV_ARGS(&enumerator)))) {
+            const auto device = findDevice(enumerator.Get(), microphone ? eCapture : eRender, {});
+            if (device)
+                name = deviceName(device.Get());
+        }
+    }
+    if (SUCCEEDED(com)) CoUninitialize();
+    return name;
+}
+
 QStringList UBWindowsAudioInput::outputDevices()
 {
     QStringList names;

@@ -3,10 +3,11 @@
 
 <head>
     <meta http-equiv="Content-Type" content="text/html; charset=UTF-8" />
-    <title>Unpredictable Calculator</title>
+    <title>计算器</title>
 
     <script src="js/sankore.js" type="text/javascript"></script>
     <script src="dist/calculator.js" type="text/javascript"></script>
+    <script src="js/zh.js"></script>
     <link rel="stylesheet" type="text/css" href="css/calculator.css" />
 </head>
 
@@ -17,7 +18,7 @@
         var unpredictable = false;
         
         var c = Sankore.Calculator.create('ubwidget', {
-            locale: window.sankore ? window.sankore.lang : 'fr_FR',
+            locale: (window.sankore && window.sankore.lang) || 'zh_CN',
             unpredictableMode: unpredictable,
             ready: async function () {
                 var self = this, state = {}, timer = null;

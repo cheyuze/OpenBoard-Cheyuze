@@ -102,12 +102,11 @@ public:
 
 
 private:
-    class SceneCacheEntry
+    class SceneCacheEntry : public std::enable_shared_from_this<SceneCacheEntry>
     {
     public:
         SceneCacheEntry(std::shared_ptr<UBDocumentProxy> proxy, int pageIndex);
         SceneCacheEntry(std::shared_ptr<UBGraphicsScene> scene);
-        ~SceneCacheEntry();
         void startLoading();
         bool isSceneAvailable() const;
         std::shared_ptr<UBGraphicsScene> scene();
@@ -115,7 +114,7 @@ private:
     private:
         std::shared_ptr<UBSvgSubsetAdaptor::UBSvgReaderContext> mContext = nullptr;
         std::shared_ptr<UBGraphicsScene> mScene = nullptr;
-        QTimer* mTimer = nullptr;
+        QTimer mTimer;
     };
 
 //    typedef QFuture<std::shared_ptr<UBGraphicsScene>> FutureScene;

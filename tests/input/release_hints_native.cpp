@@ -24,50 +24,166 @@ static QVariant javascript(QWebEnginePage* page, const QString& script)
     timer.start(10000);loop.exec();
     check(completed,"embedded release page JavaScript completed");return result;
 }
+static void waitForRenderer(int ms = 200)
+{
+    QEventLoop loop;
+    QTimer::singleShot(ms, &loop, &QEventLoop::quit);
+    loop.exec();
+}
+
+static void activateLink(UBWebEngineView* web, int index)
+{
+    // Chromium requires a real gesture for custom schemes. Send it to the
+    // offscreen renderer, never to the user's desktop.
+    javascript(web->page(), QStringLiteral("document.links[%1].scrollIntoView({block:'nearest'});true").arg(index));
+    waitForRenderer();
+    const auto rect = javascript(web->page(), QStringLiteral(
+        "(()=>{const r=document.links[%1].getBoundingClientRect();"
+        "return [r.x+r.width/2,r.y+r.height/2]})()").arg(index)).toList();
+    check(rect.size()==2, "link has a clickable target");
+    QWidget* input = web->focusProxy() ? web->focusProxy() : web;
+    const QPointF point(rect[0].toDouble(), rect[1].toDouble());
+    QMouseEvent press(QEvent::MouseButtonPress, point, input->mapToGlobal(point.toPoint()),
+                      Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+    QMouseEvent release(QEvent::MouseButtonRelease, point, input->mapToGlobal(point.toPoint()),
+                        Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+    QApplication::sendEvent(input, &press);
+    QApplication::sendEvent(input, &release);
+    waitForRenderer(350);
+}
+
 static void tests()
 {
-    check(QCoreApplication::applicationVersion()==QStringLiteral("2.0.0"),"actual rebuilt client reports application version 2.0.0");
-    auto* board=UBApplication::boardController;auto* main=UBApplication::mainWindow;
-    UBApplication::applicationController->showBoard();main->resize(1440,900);main->setAnimated(false);
-    auto* palette=board->paletteManager()->tipsPalette();auto* settings=UBSettings::settings();
-    palette->hide();settings->appStartupHintsEnabled->setBool(false);settings->setValue("App/LastStartupHintsVersion","1.9.7");
-    palette->showAtStartup();settle();
-    check(palette->isVisible(),"upgrade displays new release notes even with recurring hints disabled");
-    check(settings->value("App/LastStartupHintsVersion").toString()=="2.0.0"
-              && !settings->appStartupHintsEnabled->get().toBool(),"new version is marked seen without changing the recurring checkbox");
-    auto* web=palette->findChild<UBWebEngineView*>();check(web,"real startup-hints web view exists");
-    QElapsedTimer ready;ready.start();
-    while(ready.elapsed()<20000){
-        if(javascript(web->page(),"document.readyState==='complete' && !!document.querySelector('a.contact')").toBool())break;
-        QEventLoop wait;QTimer::singleShot(100,&wait,&QEventLoop::quit);wait.exec();
+    const QString version = QCoreApplication::applicationVersion();
+    check(version == QStringLiteral("2.1.0"), "client version is 2.1.0");
+    auto* board = UBApplication::boardController;
+    auto* main = UBApplication::mainWindow;
+    UBApplication::applicationController->showBoard();
+    main->resize(1440, 900);
+    main->setAnimated(false);
+    auto* palette = board->paletteManager()->tipsPalette();
+    auto* settings = UBSettings::settings();
+    palette->hide();
+    settings->appStartupHintsEnabled->setBool(false);
+    settings->setValue("App/LastStartupHintsVersion", "2.0.1");
+    palette->showAtStartup();
+    settle();
+    check(palette->isVisible(), "upgrade displays release notes even with recurring hints disabled");
+    check(settings->value("App/LastStartupHintsVersion").toString() == version
+          && !settings->appStartupHintsEnabled->get().toBool(), "version saved without resetting the user preference");
+    auto* web = palette->findChild<UBWebEngineView*>();
+    check(web, "real startup-hints web view exists");
+    auto* page = web->page();
+    QElapsedTimer ready;
+    ready.start();
+    while (ready.elapsed() < 20000) {
+        if (javascript(page, "document.readyState==='complete' && !!document.querySelector('.groups')").toBool())
+            break;
+        waitForRenderer(120);
     }
-    check(javascript(web->page(),"document.querySelector('h1').textContent").toString()==QStringLiteral("体验优化"),"embedded page displays the exact requested title");
-    check(javascript(web->page(),"document.querySelector('.version').textContent").toString().contains("2.0.0"),"embedded page displays the new version");
-    const QString form="https://yach-doc-shimo.zhiyinlou.com/forms/L9kBM1E4D6spX5qK/fill";
-    const QString yach="yach://yach.zhiyinlou.com/session/p2p?sessionid=285108440437788672";
-    check(javascript(web->page(),"document.querySelectorAll('a.contact').length").toInt()==3,"Yach contact, feedback form and workbench coexist");
-    ReleaseUrlReceiver receiver;QDesktopServices::setUrlHandler("https",&receiver,"record");QDesktopServices::setUrlHandler("yach",&receiver,"record");
-    javascript(web->page(),"document.querySelector('a[href^=\"https://yach-doc-shimo\"]').click();true");settle();
-    check(receiver.urls.size()==1&&receiver.urls.last()==QUrl(form),"feedback click reaches the external-browser handler with the exact form URL");
-    check(web->url().isLocalFile(),"feedback is not loaded or submitted inside the whiteboard");
-    // Custom-protocol navigation requires a trusted renderer input gesture;
-    // a JavaScript .click() can be rejected by Chromium before navigation.
-    const auto card=javascript(web->page(),"(()=>{const r=document.querySelector('a[href^=\"yach:\"]').getBoundingClientRect();return [r.x+r.width/2,r.y+r.height/2]})()").toList();
-    check(card.size()==2,"existing contact has a real clickable web-view rectangle");
-    QWidget* input=web->focusProxy()?web->focusProxy():web;
-    const QPointF point(card[0].toDouble(),card[1].toDouble());
-    QMouseEvent press(QEvent::MouseButtonPress,point,input->mapToGlobal(point.toPoint()),Qt::LeftButton,Qt::LeftButton,Qt::NoModifier);
-    QMouseEvent release(QEvent::MouseButtonRelease,point,input->mapToGlobal(point.toPoint()),Qt::LeftButton,Qt::NoButton,Qt::NoModifier);
-    QApplication::sendEvent(input,&press);QApplication::sendEvent(input,&release);
-    QEventLoop navigation;QTimer::singleShot(250,&navigation,&QEventLoop::quit);navigation.exec();
-    check(receiver.urls.size()==2&&receiver.urls.last()==QUrl(yach),"existing Yach business card still reaches its original URL");
-    QDesktopServices::unsetUrlHandler("https");QDesktopServices::unsetUrlHandler("yach");
-    QEventLoop paint;QTimer::singleShot(800,&paint,&QEventLoop::quit);paint.exec();
-    check(palette->grab().save(qEnvironmentVariable("OPENBOARD_FILL_TEST_OUTPUT")+"/hints-native-800.png"),"actual Qt hints container captured");
-    palette->hide();palette->showAtStartup();settle();
-    check(!palette->isVisible(),"same version does not force another display when recurring hints are disabled");
-    check(UBStartupHintsPalette::shouldShowAtStartup(false,"2.0.0","2.0.1"),"future version still forces one display");
-    std::cout<<"PASS "<<checks<<" release hints native checks"<<std::endl;
+    check(web->url().isLocalFile(), "loaded local notes");
+    const QUrl original = web->url();
+    check(javascript(page, "document.querySelector('h1').textContent").toString()
+          == QStringLiteral("无边画布导航与录制优化"), "confirmed headline");
+    check(javascript(page, "document.querySelector('.version').textContent").toString() == version, "version matches executable");
+    check(javascript(page, R"JS(
+        [...document.querySelectorAll('.group')].map(g =>
+            g.querySelector('h3').textContent + ':' + g.querySelectorAll('a').length
+        ).join('|') === 'M 组织:2|好未来:1'
+        && document.querySelector('.email').textContent === 'cheyuze@gmail.com'
+        && getComputedStyle(document.querySelector('.email')).userSelect === 'all'
+        && document.querySelectorAll('a').length === 5
+        && [...document.querySelectorAll('.feedback a')].every(a => a.getBoundingClientRect().bottom <= innerHeight)
+        && document.documentElement.scrollWidth <= innerWidth
+    )JS").toBool(), "both groups, form and selectable email visible above the fold");
+    check(javascript(page, "performance.getEntriesByType('resource').every(r=>!/^https?:/.test(r.name))").toBool(),
+          "offline page without remote asset loads");
+    const auto output = qEnvironmentVariable("OPENBOARD_FILL_TEST_OUTPUT");
+    check(!output.isEmpty(), "dedicated capture path configured");
+    waitForRenderer(450);
+    const QPixmap originalView = palette->grab();
+    web->setFocus(Qt::TabFocusReason);
+    waitForRenderer();
+    javascript(page, "document.links[0].focus();true");
+    QWidget* renderer = web->focusProxy() ? web->focusProxy() : web;
+    for (int index = 1; index <= 4; ++index) {
+        QKeyEvent press(QEvent::KeyPress, Qt::Key_Tab, Qt::NoModifier);
+        QKeyEvent release(QEvent::KeyRelease, Qt::Key_Tab, Qt::NoModifier);
+        QApplication::sendEvent(renderer, &press);
+        QApplication::sendEvent(renderer, &release);
+        waitForRenderer();
+        const auto state = javascript(page, R"JS(
+            (()=>{
+                const a = document.activeElement, r = a.getBoundingClientRect();
+                return [[...document.links].indexOf(a), a.tabIndex, r.top, r.bottom,
+                        innerHeight, getComputedStyle(a).outlineStyle, document.hasFocus()];
+            })()
+        )JS").toList();
+        qInfo() << "tab" << index << state;
+        check(state.size()==7 && state[0].toInt()==index && state[1].toInt()==0
+              && state[2].toDouble() >= -0.5 && state[3].toDouble() <= state[4].toInt()+0.5
+              && state[5].toString()=="solid", "Tab places the visible focus ring on the next link");
+    }
+    check(originalView.save(output + "/hints-native-800.png"), "captured the native palette");
+    const QStringList expected = {
+        "mailto:cheyuze@gmail.com",
+        "yach://yach.zhiyinlou.com/session/p2p?sessionid=285108440437788672",
+        "https://yach-doc-shimo.zhiyinlou.com/forms/L9kBM1E4D6spX5qK/fill",
+        "yach://yach.zhiyinlou.com/session/p2p?sessionid=864224662270378065",
+        "https://xiwang.cheyuze.top"
+    };
+    ReleaseUrlReceiver receiver;
+    for (const auto* scheme : {"https","yach","mailto"})
+        QDesktopServices::setUrlHandler(scheme, &receiver, "record");
+    for (int index = 0; index < expected.size(); ++index) {
+        std::cout << "Link " << index << std::endl;
+        check(javascript(page, QStringLiteral("document.links[%1].getAttribute('href')").arg(index)).toString()
+              == expected[index], "literal link target matches the intended recipient");
+        activateLink(web, index);
+        // Chromium canonicalizes the bare workbench origin to a root path.
+        const QUrl target(expected[index]);
+        check(receiver.urls.size() == index + 1 && (receiver.urls.last() == target
+              || (target.path().isEmpty() && receiver.urls.last() == QUrl(expected[index] + "/"))),
+              "exact target reached the OS handler once");
+        check(web->url() == original && palette->isVisible(), "user stays on the local notes");
+    }
+    for (const auto* scheme : {"https","yach","mailto"})
+        QDesktopServices::unsetUrlHandler(scheme);
+    javascript(page,"window.getSelection().removeAllRanges();document.activeElement.blur();window.scrollTo(0,0);true");
+    if (qEnvironmentVariableIsSet("OPENBOARD_CAPTURE_LAYOUTS")) {
+        // Verify the self-contained document at the actual host width,
+        // at a narrow reading width and in a standalone desktop view.
+        const auto previousSize = web->size();
+        for (int width : {780,390,1440}) {
+            web->setFixedSize(width, 460);
+            waitForRenderer();
+            const int height = javascript(page,"Math.ceil(document.querySelector('main').getBoundingClientRect().height)").toInt();
+            check(height > 450 && height < 3500, "document height in expected range");
+            web->setFixedHeight(height + 3);
+            waitForRenderer(380);
+            check(javascript(page, R"JS(
+                document.documentElement.scrollWidth <= innerWidth &&
+                [...document.links].every(a => {
+                    const r = a.getBoundingClientRect();
+                    return r.left >= 0 && r.right <= innerWidth && r.height >= 44
+                })
+            )JS").toBool(), "layout fits, accessible targets at all widths");
+            check(web->grab().save(output + QStringLiteral("/hints-%1.png").arg(width)), "captured full notes");
+        }
+        web->setFixedSize(previousSize);
+    }
+    palette->hide();
+    palette->showAtStartup();
+    settle();
+    check(!palette->isVisible(), "same version does not force another display");
+    auto* nextTime = palette->findChild<QCheckBox*>();
+    check(nextTime && !nextTime->isChecked(), "recurring checkbox stayed off");
+    nextTime->setChecked(true);
+    palette->showAtStartup();
+    settle();
+    check(palette->isVisible(), "explicit recurring option still works");
+    check(UBStartupHintsPalette::shouldShowAtStartup(false,version,"2.1.1"), "future upgrades show once");
+    std::cout << "PASS " << checks << " release hints native checks" << std::endl;
 }
 static void ready()
 {
@@ -87,4 +203,4 @@ int main(int argc,char** argv)
     UBSettings::settings()->appStartupHintsEnabled->setBool(false);UBSettings::settings()->appStartupBehavior->set(UBSettings::ShowDocumentHistory);
     QTimer::singleShot(500,qApp,ready);QTimer::singleShot(120000,qApp,[]{std::_Exit(4);});return app.exec("");
 }
-#include "build/release200-hints/release_hints_native.moc"
+#include "release_hints_native.moc"

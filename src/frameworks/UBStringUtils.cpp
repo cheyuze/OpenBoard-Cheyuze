@@ -142,7 +142,12 @@ QString UBStringUtils::toUtcIsoDateTime(const QDateTime& dateTime)
 
 QString UBStringUtils::toLittleEndian(const QDateTime& dateTime)
 {
-    return dateTime.toUTC().toString("dd/MM/yyyy hh:mm");
+    if (!dateTime.isValid())
+        return {};
+    const auto local = dateTime.toLocalTime();
+    if (local.date() == QDate::currentDate())
+        return QStringLiteral("今天 %1").arg(local.toString(QStringLiteral("HH:mm")));
+    return local.toString(QStringLiteral("yyyy/MM/dd HH:mm"));
 }
 
 QDateTime UBStringUtils::fromUtcIsoDate(const QString& dateString)
@@ -152,7 +157,10 @@ QDateTime UBStringUtils::fromUtcIsoDate(const QString& dateString)
     QString nonConstDateString = dateString;
     nonConstDateString.replace("ZZ", "Z");
     QDateTime date = QDateTime::fromString(nonConstDateString, Qt::ISODate);
-    date.setTimeSpec(Qt::UTC);
+    // Early OpenBoard files omitted the Z. A real offset must be converted,
+    // not relabelled as UTC (which would shift an already qualified instant).
+    if (date.isValid() && date.timeSpec() == Qt::LocalTime)
+        date.setTimeSpec(Qt::UTC);
     return date.toLocalTime();
 }
 

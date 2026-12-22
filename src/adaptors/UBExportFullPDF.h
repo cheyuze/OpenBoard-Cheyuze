@@ -52,7 +52,7 @@ class UBExportFullPDF : public UBExportAdaptor
         virtual bool persistsDocument(std::shared_ptr<UBDocumentProxy> pDocument, const QString& filename);
 
     protected:
-        void saveOverlayPdf(std::shared_ptr<UBDocumentProxy> pDocumentProxy, const QString& filename);
+        bool saveOverlayPdf(std::shared_ptr<UBDocumentProxy> pDocumentProxy, const QString& filename);
 
     private:
         float mScaleFactor;

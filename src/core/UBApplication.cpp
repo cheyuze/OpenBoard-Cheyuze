@@ -457,11 +457,6 @@ int UBApplication::exec(const QString& pFileToImport)
             desktopButton->setMenu(desktopCaptureMenu);
         }
     }
-#if defined(Q_OS_OSX) || defined(Q_OS_LINUX)
-    connect(mainWindow->actionHideApplication, SIGNAL(triggered()), this, SLOT(showMinimized()));
-#else
-    connect(mainWindow->actionHideApplication, SIGNAL(triggered()), mainWindow, SLOT(showMinimized()));
-#endif
 
     mPreferencesController = new UBPreferencesController(mainWindow);
 
@@ -757,8 +752,6 @@ void UBApplication::decorateActionMenu(QAction* action)
             menu->addAction(mainWindow->actionCut);
             menu->addAction(mainWindow->actionCopy);
             menu->addAction(mainWindow->actionPaste);
-            menu->addAction(mainWindow->actionHideApplication);
-            menu->addAction(mainWindow->actionSleep);
 
             menu->addSeparator();
             menu->addAction(mainWindow->actionHintsAndTips);

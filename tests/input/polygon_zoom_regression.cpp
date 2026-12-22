@@ -66,6 +66,7 @@ class UBGraphicsScene : public UBCoreGraphicsScene,
 public:
     enum clearCase { clearItemsAndAnnotations, clearAnnotations, clearItems, clearBackground };
     void clearContent(clearCase pCase);
+    void refreshContentViews() { invalidate(QRectF(), QGraphicsScene::AllLayers); }
     bool polygonDrawingActive() const;
     bool isPolygonPreviewItem(const QGraphicsItem* item) const;
     void commitPolygonDrawing();
@@ -100,7 +101,7 @@ public:
     bool mUndoRedoStackEnabled = true;
     int updated = 0;
     int rebuilds = 0;
-    enum RenderingContext { Screen, NonScreen, PdfExport, Podcast };
+    enum RenderingContext { Screen, NonScreen, PdfExport, Podcast, Overview };
     RenderingContext mRenderingContext = Screen;
     QList<QGraphicsItem*> mTools;
     QSet<QGraphicsItem*> mAddedItems;
@@ -137,14 +138,8 @@ constexpr int UB_MAX_ZOOM = 5;
 class UBBoardController {
 public:
     UBBoardController() {
-        mZoomSlider = &slider;
-        slider.setRange(10,500);
         mZoomLabel = &label;
-        mZoomOutButton = &out;
-        mZoomInButton = &in;
         mControlView = &view;
-        QObject::connect(&slider, &QSlider::valueChanged, &slider,
-                [this](int value) { setZoomPercentage(value); });
         updateZoomControl(actualZoom);
     }
     void updateZoomControl(qreal zoomFactor);
@@ -157,14 +152,10 @@ public:
         ++zoomCalls;
         updateZoomControl(actualZoom);
     }
-    QSlider slider;
     QLabel label;
-    QToolButton out, in;
     QGraphicsView view;
-    QSlider* mZoomSlider;
     QLabel* mZoomLabel;
-    QToolButton* mZoomOutButton;
-    QToolButton* mZoomInButton;
+    bool mActiveScene = true;
     QGraphicsView* mControlView;
     qreal actualZoom = 1.0;
     int zoomCalls = 0;
@@ -218,7 +209,7 @@ static void testZoom(bool preset, qreal initial, int target) {
     if (preset) { QAction action; action.setData(target); board.presetSelected(&action); }
     else board.doubleClickReset();
     require(qAbs(board.actualZoom - target / 100.0) < 1e-12, "zoom handler retained rounded value instead of exact target");
-    require(board.slider.value() == target, "zoom slider not synchronized");
+    require(board.label.text() == QString::number(target) + "%", "zoom percentage not synchronized");
 }
 static QColor renderPixel(UBGraphicsScene& scene, UBGraphicsScene::RenderingContext context) {
     scene.mRenderingContext = context;
@@ -238,6 +229,7 @@ static void testPreviewPersistence() {
     auto fill = scene->mShapeFillPreview;
     require(renderPixel(*scene,UBGraphicsScene::Screen) == QColor(Qt::black), "screen should retain in-progress feedback");
     require(renderPixel(*scene,UBGraphicsScene::NonScreen) == QColor(Qt::white), "thumbnail included unfinished preview");
+    require(renderPixel(*scene,UBGraphicsScene::Overview) == QColor(Qt::white), "overview included unfinished preview");
     require(renderPixel(*scene,UBGraphicsScene::PdfExport) == QColor(Qt::white), "PDF included unfinished preview");
     require(scene->savedPolygonItems().isEmpty(), "SVG item selection included unfinished preview");
     require(scene->polygonDrawingActive() && outline->isVisible() && fill->isVisible(), "saving destroyed or hid user's in-progress polygon");
@@ -246,6 +238,7 @@ static void testPreviewPersistence() {
     require(!scene->polygonDrawingActive(), "commit did not end preview state");
     require(scene->savedPolygonItems().size() == 2, "committed polygon incorrectly excluded from SVG");
     require(renderPixel(*scene,UBGraphicsScene::NonScreen) == QColor(Qt::black), "committed polygon missing from thumbnail");
+    require(renderPixel(*scene,UBGraphicsScene::Overview) == QColor(Qt::black), "committed polygon missing from overview");
     require(renderPixel(*scene,UBGraphicsScene::PdfExport) == QColor(Qt::black), "committed polygon missing from PDF");
     require(undo.count() == 1, "commit should create exactly one undo command");
     undo.undo();

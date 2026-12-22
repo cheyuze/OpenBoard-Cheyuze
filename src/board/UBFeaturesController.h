@@ -124,6 +124,7 @@ public:
     virtual ~UBFeature();
     QString getName() const { return mName; }
     QString getDisplayName() const {return mDisplayName;}
+    QString themeIcon() const {return mThemeIcon;}
     QImage getThumbnail() const {return mThumbnail;}
     QString getVirtualPath() const { return virtualDir; }
     QUrl getFullPath() const { return mPath; }
@@ -136,6 +137,7 @@ public:
     bool isFolder() const;
     bool allowedCopy() const;
     bool isDeletable() const;
+    bool isBuiltIn() const;
     bool inTrash() const;
     bool operator ==( const UBFeature &f )const;
     bool operator !=( const UBFeature &f )const;
@@ -153,8 +155,9 @@ private:
     QImage mThumbnail;
     QString mName;
     QString mDisplayName;
+    QString mThemeIcon;
     QUrl mPath;
-    UBFeatureElementType elementType;
+    UBFeatureElementType elementType = FEATURE_INVALID;
     QMap<QString,QString> metadata;
 };
 Q_DECLARE_METATYPE( UBFeature )

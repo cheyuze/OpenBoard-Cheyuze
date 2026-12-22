@@ -69,6 +69,16 @@ var currentQstId = "";
 var lang = ""; //locale language
 var begin = true;
 
+function sampleQuestions() {
+    const answers = sankoreLang.sampleAnswers || [1,2,3].map(i => sankoreLang.answer + " " + i + ".");
+    return [{
+        text: sankoreLang.example_question, type: "1", id: 538, rightAns: "2",
+        answers: answers.map((text, i) => ({
+            id: [953,526,473][i], text, value: i+1, state: "", was: false
+        }))
+    }];
+}
+
 async function init(){
 
     //variables
@@ -100,30 +110,15 @@ async function init(){
     var addQsqSpan1 = $("<span id='addQsqSpan1'>" + sankoreLang.q + "1</span>").appendTo("#addQstButton");
     var addQsqSpan2 = $("<span id='addQsqSpan2'>" + sankoreLang.add_new_question + "</span>").appendTo("#addQstButton");
     
-    //import saved data
-    if(window.sankore){
-        if(await sankore.async.preference("qstArrayData","") && await sankore.async.preference("qstArrayData","") != "[]")
-            questionArray = jQuery.parseJSON(await sankore.async.preference("qstArrayData",""));         
-        else
-            questionArray = jQuery.parseJSON('[{"text":"' + sankoreLang.example_question + '","type":"1","id":538,"rightAns":"2","answers":[{"id":953,"text":"' + sankoreLang.answer + ' 1.","value":1,"state":"","was":false},{"id":526,"text":"' + sankoreLang.answer + ' 2.","value":2,"state":"","was":false},{"id":473,"text":"' + sankoreLang.answer + ' 3.","value":3,"state":"","was":false}]}]');
-        
-        for(i in questionArray){
-            addQstBlock(questionArray[i].id, questionArray[i].text, questionArray[i].type,"style='display: none;'");
-            for(j in questionArray[i].answers)
-                addAnsBlock(questionArray[i].answers[j].id, questionArray[i].id, questionArray[i].answers[j].text, true, questionArray[i].rightAns, questionArray[i].type);
-        }
-        displayData();
+    // Do not substitute the example when the teacher has saved questions.
+    const saved = window.sankore ? await sankore.async.preference("qstArrayData","") : "";
+    questionArray = saved && saved !== "[]" ? jQuery.parseJSON(saved) : sampleQuestions();
+    for (const question of questionArray) {
+        addQstBlock(question.id, question.text, question.type, "style='display: none;'");
+        for (const option of question.answers)
+            addAnsBlock(option.id, question.id, option.text, true, question.rightAns, question.type);
     }
-    else{ 
-        questionArray = jQuery.parseJSON('[{"text":"' + sankoreLang.example_question + '","type":"1","id":538,"rightAns":"2","answers":[{"id":953,"text":"' + sankoreLang.answer + ' 1.","value":1,"state":"","was":false},{"id":526,"text":"' + sankoreLang.answer + ' 2.","value":2,"state":"","was":false},{"id":473,"text":"' + sankoreLang.answer + ' 3.","value":3,"state":"","was":false}]}]');
-        for(i in questionArray){
-            addQstBlock(questionArray[i].id, questionArray[i].text, questionArray[i].type,"style='display: none;'");
-            for(j in questionArray[i].answers)
-                addAnsBlock(questionArray[i].answers[j].id, questionArray[i].id, questionArray[i].answers[j].text, true, questionArray[i].rightAns, questionArray[i].type);
-        }
-        displayData();
-    }
-    
+    displayData();
     //saving widget data into sankore object for a correct import
     if (window.widget) {
         window.widget.onleave.connect(() => {

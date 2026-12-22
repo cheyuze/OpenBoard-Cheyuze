@@ -33,6 +33,7 @@
 
 #include "core/UBApplication.h"
 #include "board/UBBoardController.h"
+#include "board/UBBoardView.h"
 #include "document/UBDocumentController.h"
 #include "UBFeaturesController.h"
 #include "gui/UBUiTheme.h"
@@ -49,6 +50,22 @@
 #include "domain/UBGraphicsWidgetItem.h"
 
 #include "gui/UBFeaturesWidget.h"
+
+#include "UBTeachingCatalog.h"
+
+using UBTeaching::bundledPath;
+using UBTeaching::teachingCatalog;
+namespace {
+
+bool skipLibraryEntry(const QString &fileName)
+{
+    if (fileName.contains(".thumbnail.")) return true;
+    // An in-place upgrade can leave a retired example in the program folder.
+    // Do not hide a similarly named user item, and never delete it on scan.
+    const QString key = bundledPath(fileName);
+    return !key.isEmpty() && teachingCatalog().value("retired").toArray().contains(key);
+}
+}
 
 const QString UBFeaturesController::virtualRootName = "root";
 const QString UBFeaturesController::rootPath  = "/" + virtualRootName;
@@ -80,13 +97,11 @@ void UBFeaturesComputingThread::scanFS(const QUrl & currentPath, const QString &
         }
 
         QString fullFileName = fileInfo->absoluteFilePath();
+        if (skipLibraryEntry(fullFileName)) continue;
         UBFeatureElementType featureType = UBFeaturesController::fileTypeFromUrl(fullFileName);
         QString fileName = fileInfo->fileName();
 
         QImage icon = UBFeaturesController::getIcon(fullFileName, featureType);
-
-        if ( fullFileName.contains(".thumbnail."))
-            continue;
 
         UBFeature testFeature(currVirtualPath + "/" + fileName, icon, fileName, QUrl::fromLocalFile(fullFileName), featureType);
 
@@ -127,9 +142,10 @@ int UBFeaturesComputingThread::featuresCount(const QUrl &pPath)
     QFileInfoList::iterator fileInfo;
     for ( fileInfo = fileInfoList.begin(); fileInfo != fileInfoList.end(); fileInfo +=  1) {
         QString fullFileName = fileInfo->absoluteFilePath();
+        if (skipLibraryEntry(fullFileName)) continue;
         UBFeatureElementType featureType = UBFeaturesController::fileTypeFromUrl(fullFileName);
 
-        if (featureType != FEATURE_INVALID && !fullFileName.contains(".thumbnail.")) {
+        if (featureType != FEATURE_INVALID) {
             noItems++;
         }
 
@@ -231,6 +247,13 @@ UBFeature::UBFeature(const QString &url, const QImage &icon, const QString &name
 {
     mName = getNameFromVirtualPath(url);
     virtualDir = getVirtualDirFromVirtualPath(url);
+    const auto key = type == FEATURE_INTERNAL ? realPath.toString()
+            : realPath.isLocalFile() ? bundledPath(realPath.toLocalFile()) : QString();
+    if (!key.isEmpty()) {
+        const auto entry = teachingCatalog().value("items").toObject().value(key).toObject();
+        mDisplayName = entry.value("label").toString(name);
+        mThemeIcon = entry.value("icon").toString();
+    }
 }
 
 UBFeature::~UBFeature()
@@ -294,8 +317,16 @@ bool UBFeature::allowedCopy() const
             && elementType != FEATURE_SEARCH;
 }
 
+bool UBFeature::isBuiltIn() const
+{
+    return elementType == FEATURE_INTERNAL
+            || (mPath.isLocalFile() && !bundledPath(mPath.toLocalFile()).isEmpty());
+}
+
 bool UBFeature::isDeletable() const
 {
+    if (isBuiltIn() || !mPath.isLocalFile())
+        return false;
     return elementType == FEATURE_ITEM
             || elementType == FEATURE_AUDIO
             || elementType == FEATURE_VIDEO
@@ -339,8 +370,8 @@ UBFeaturesController::UBFeaturesController(QWidget *pParentWidget) :
     moviesElement = UBFeature( moviesPath, UBUiTheme::icon(QStringLiteral("play")).pixmap(48, 48).toImage(), tr("Movies") , mUserVideoDirectoryPath, FEATURE_CATEGORY);
     picturesElement = UBFeature( picturesPath, UBUiTheme::icon(QStringLiteral("picture")).pixmap(48, 48).toImage(), tr("Pictures") , mUserPicturesDirectoryPath, FEATURE_CATEGORY);
     //flashElement = UBFeature( flashPath, QImage(":images/libpalette/FlashCategory.svg"), tr("Animations") , mUserAnimationDirectoryPath, FEATURE_CATEGORY);
-    interactElement = UBFeature( interactPath, UBUiTheme::icon(QStringLiteral("hand")).pixmap(48, 48).toImage(), tr("Interactivities") ,  mLibInteractiveDirectoryPath, FEATURE_CATEGORY);
-    applicationsElement = UBFeature( appPath, UBUiTheme::icon(QStringLiteral("apps")).pixmap(48, 48).toImage(), tr("Applications") , mUserInteractiveDirectoryPath, FEATURE_CATEGORY);
+    interactElement = UBFeature( interactPath, UBUiTheme::icon(QStringLiteral("hand")).pixmap(48, 48).toImage(), QStringLiteral("互动练习") ,  mLibInteractiveDirectoryPath, FEATURE_CATEGORY);
+    applicationsElement = UBFeature( appPath, UBUiTheme::icon(QStringLiteral("apps")).pixmap(48, 48).toImage(), QStringLiteral("教学工具") , mUserInteractiveDirectoryPath, FEATURE_CATEGORY);
     shapesElement = UBFeature( shapesPath, UBUiTheme::icon(QStringLiteral("shapes")).pixmap(48, 48).toImage(), tr("Shapes") , mLibShapesDirectoryPath, FEATURE_CATEGORY );
     favoriteElement = UBFeature( favoritePath, UBUiTheme::icon(QStringLiteral("star")).pixmap(48, 48).toImage(), tr("Favorites"), QUrl("favorites"), FEATURE_FAVORITE );
     webSearchElement = UBFeature( webSearchPath, UBUiTheme::icon(QStringLiteral("globe")).pixmap(48, 48).toImage(), tr("Web search"), mLibSearchDirectoryPath, FEATURE_CATEGORY);
@@ -418,16 +449,9 @@ void UBFeaturesController::scanFS()
     featuresList->clear();
     featuresList->append(rootElement);
 
-    *featuresList << audiosElement
-                    << moviesElement
-                    << picturesElement
-                    << flashElement
-                    << interactElement
-                    << applicationsElement
-                    << shapesElement
-                    << favoriteElement
-                    << webSearchElement
-                    << trashElement;
+    *featuresList << applicationsElement << interactElement << shapesElement
+                  << picturesElement << moviesElement << audiosElement
+                  << favoriteElement << webSearchElement << trashElement;
 
     //filling favoriteList
     loadFavoriteList();
@@ -476,13 +500,11 @@ void UBFeaturesController::fileSystemScan(const QUrl & currentPath, const QStrin
     QFileInfoList::iterator fileInfo;
     for ( fileInfo = fileInfoList.begin(); fileInfo != fileInfoList.end(); fileInfo +=  1) {
         QString fullFileName = fileInfo->absoluteFilePath();
+        if (skipLibraryEntry(fullFileName)) continue;
         UBFeatureElementType featureType = fileTypeFromUrl(fullFileName);
         QString fileName = fileInfo->fileName();
 
         QImage icon = getIcon(fullFileName, featureType);
-
-        if ( fullFileName.contains(".thumbnail."))
-            continue;
  
         UBFeature testFeature(currVirtualPath + "/" + fileName, icon, fileName, QUrl::fromLocalFile(fullFileName), featureType);
 
@@ -507,9 +529,10 @@ int UBFeaturesController::featuresCount(const QUrl &currPath)
     QFileInfoList::iterator fileInfo;
     for ( fileInfo = fileInfoList.begin(); fileInfo != fileInfoList.end(); fileInfo +=  1) {
         QString fullFileName = fileInfo->absoluteFilePath();
+        if (skipLibraryEntry(fullFileName)) continue;
         UBFeatureElementType featureType = fileTypeFromUrl(fullFileName);
 
-        if (featureType != FEATURE_INVALID && !fullFileName.contains(".thumbnail.")) {
+        if (featureType != FEATURE_INVALID) {
             noItems++;
         } else {
             continue;
@@ -994,7 +1017,12 @@ void UBFeaturesController::addNewFolder(QString name)
 
 void UBFeaturesController::addItemToPage(const UBFeature &item)
 {
-    UBApplication::boardController->downloadURL( item.getFullPath() );
+    auto *board = UBApplication::boardController;
+    auto *view = board->controlView();
+    if (!view || item.isFolder() || item.getFullPath().isEmpty()) return;
+    // A double-click has no drop coordinate. Use the actual panned / zoomed
+    // view instead of the document origin, which can be far off screen.
+    board->downloadURL(item.getFullPath(), QString(), view->mapToScene(view->viewport()->rect().center()));
 }
 
 void UBFeaturesController::addItemAsBackground(const UBFeature &item)
@@ -1097,11 +1125,10 @@ UBFeature UBFeaturesController::moveItemToFolder( const QUrl &url, const UBFeatu
     QString destPath = dest.getFullPath().toLocalFile();
     QString destVirtualPath = dest.getFullVirtualPath();
     QString newFullPath = destPath + "/" + name;
-    if ( sourcePath.compare( newFullPath, Qt::CaseInsensitive ) )
-    {
-        QFile( sourcePath ).copy( newFullPath );
-        deleteItem( url );
-    }
+    if (sourcePath.compare(newFullPath, Qt::CaseInsensitive)
+            && (!bundledPath(sourcePath).isEmpty() || !bundledPath(newFullPath).isEmpty()
+                || QFileInfo::exists(newFullPath) || !QDir().rename(sourcePath, newFullPath)))
+        return UBFeature();
 
     QImage thumb = getIcon( newFullPath );
     
@@ -1123,7 +1150,9 @@ void UBFeaturesController::rescanModel()
 
 void UBFeaturesController::siftElements(const QString &pSiftValue)
 {
-    featuresProxyModel->setFilterRegularExpression(QRegularExpression::anchoredPattern(pSiftValue));
+    if (pSiftValue == rootPath) currentElement = rootElement;
+    if (pSiftValue == shapesPath) currentElement = shapesElement;
+    featuresProxyModel->setFilterRegularExpression(QRegularExpression::anchoredPattern(QRegularExpression::escape(pSiftValue)));
     featuresProxyModel->invalidate();
 
     featuresPathModel->setPath(pSiftValue);
@@ -1157,10 +1186,8 @@ void UBFeaturesController::searchStarted(const QString &pattern, QListView *pOnV
         pOnView->setModel(featuresProxyModel);
         featuresProxyModel->invalidate();
         curListModel = featuresProxyModel;
-    } else if ( pattern.size() > 1 ) {
-
-        //        featuresSearchModel->setFilterPrefix(currentElement.getFullVirtualPath());
-        featuresSearchModel->setFilterRegularExpression(QRegularExpression::wildcardToRegularExpression("*" + pattern + "*"));
+    } else {
+        featuresSearchModel->setFilterFixedString(pattern);
         pOnView->setModel(featuresSearchModel );
         featuresSearchModel->invalidate();
         curListModel = featuresSearchModel;
@@ -1233,7 +1260,8 @@ void UBFeaturesController::moveExternalData(const QUrl &url, const UBFeature &de
     QString destVirtualPath = dest.getFullVirtualPath();
     QString newFullPath = destPath + "/" + name;
 
-    if (!sourcePath.compare(newFullPath, Qt::CaseInsensitive) || !UBFileSystemUtils::copy(sourcePath, newFullPath)) {
+    if (!sourcePath.compare(newFullPath, Qt::CaseInsensitive) || !bundledPath(newFullPath).isEmpty()
+            || QFileInfo::exists(newFullPath) || !UBFileSystemUtils::copy(sourcePath, newFullPath)) {
         return;
     }
 
@@ -1248,6 +1276,7 @@ void UBFeaturesController::moveExternalData(const QUrl &url, const UBFeature &de
 void UBFeaturesController::deleteItem(const QUrl &url)
 {
     QString path = url.toLocalFile();
+    if (path.isEmpty() || !bundledPath(path).isEmpty()) return;
     Q_ASSERT( QFileInfo( path ).exists() );
 
     QString thumbnailPath = UBFileSystemUtils::thumbnailPath( path );
@@ -1281,9 +1310,8 @@ bool UBFeaturesController::isTrash( const QUrl &url )
 }
 void UBFeaturesController::moveToTrash(UBFeature feature, bool deleteManualy)
 {
-    featuresModel->moveData(feature, trashElement, Qt::MoveAction, deleteManualy);
-    removeFromFavorite(feature.getFullPath());
-    featuresModel->deleteFavoriteItem(UBFeaturesController::fileNameFromUrl(feature.getFullPath()));
+    if (feature.isDeletable() && featuresModel->moveData(feature, trashElement, Qt::MoveAction, deleteManualy))
+        removeFromFavorite(feature.getFullPath(), true);
 }
 
 UBFeaturesController::~UBFeaturesController()
@@ -1301,10 +1329,12 @@ void UBFeaturesController::assignFeaturesListView(UBFeaturesListView *pList)
     pList->setResizeMode( QListView::Adjust );
     pList->setViewMode( QListView::IconMode );
 
-    pList->setIconSize(QSize(UBFeaturesWidget::defaultThumbnailSize, UBFeaturesWidget::defaultThumbnailSize));
-    pList->setGridSize(QSize(UBFeaturesWidget::defaultThumbnailSize + 20, UBFeaturesWidget::defaultThumbnailSize + 20));
+    pList->setThumbnailExtent(UBFeaturesWidget::defaultThumbnailSize);
+    pList->setMouseTracking(true);
+    pList->setFrameShape(QFrame::NoFrame);
+    pList->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
 
-    itemDelegate = new UBFeaturesItemDelegate(this, pList);
+    itemDelegate = new UBFeaturesItemDelegate(this);
     pList->setItemDelegate(itemDelegate);
 
     pList->setModel(featuresProxyModel);
@@ -1314,12 +1344,15 @@ void UBFeaturesController::assignFeaturesListView(UBFeaturesListView *pList)
 void UBFeaturesController::assignPathListView(UBFeaturesListView *pList)
 {
     pList->setViewMode(QListView::IconMode );
-    pList->setIconSize(QSize(UBFeaturesWidget::defaultThumbnailSize - 10, UBFeaturesWidget::defaultThumbnailSize - 10));
-    pList->setGridSize(QSize(UBFeaturesWidget::defaultThumbnailSize + 10, UBFeaturesWidget::defaultThumbnailSize - 10));
-    pList->setFixedHeight(60);
+    pList->setMouseTracking(true);
+    pList->setFrameShape(QFrame::NoFrame);
+    pList->setIconSize(QSize(18, 18));
+    pList->setGridSize(QSize(90, 34));
+    pList->setFixedHeight(48);
     pList->setSelectionMode(QAbstractItemView::NoSelection);
     pList->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    pList->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOn);
+    pList->setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);
+    pList->setHorizontalScrollMode(QAbstractItemView::ScrollPerPixel);
     pList->setFlow(QListView::LeftToRight);
     pList->setWrapping(false);
     pList->setDragDropMode(QAbstractItemView::DropOnly);

@@ -32,6 +32,7 @@
 #include <QWidget>
 
 #include "UBFeaturesWidget.h"
+#include "gui/UBUiTheme.h"
 #include "frameworks/UBFileSystemUtils.h"
 #include "core/UBApplication.h"
 #include "core/UBDownloadManager.h"
@@ -85,6 +86,13 @@ UBFeaturesWidget::UBFeaturesWidget(QWidget *parent, const char *name)
     layout->addWidget(mActionBar);
 
     connect(centralWidget->listView(), SIGNAL(pressed(const QModelIndex &)), this, SLOT(currentSelected(const QModelIndex &)));
+    connect(centralWidget->listView(), &QListView::activated, this, [this](const QModelIndex &idx) {
+        if (!idx.isValid() || !centralWidget->listView()->isVisible()) return;
+        const UBFeature item = idx.data(Qt::UserRole + 1).value<UBFeature>();
+        if (!item.isFolder() && !item.inTrash() && item.getType() != FEATURE_DOCUMENT
+                && !item.getFullPath().isEmpty())
+            controller->addItemToPage(item);
+    });
     connect(this, SIGNAL(sendFileNameList(QStringList)), centralWidget, SIGNAL(sendFileNameList(QStringList)));
     connect(mActionBar, SIGNAL(searchElement(const QString &)), this, SLOT( searchStarted(const QString &)));
     connect(mActionBar, SIGNAL(newFolderToCreate()), this, SLOT(createNewFolder()));
@@ -118,12 +126,17 @@ UBFeaturesWidget::~UBFeaturesWidget()
 
 void UBFeaturesWidget::showShapes()
 {
+    mActionBar->cleanText();
+    mActionBar->setCurrentState(IN_FOLDER);
     controller->siftElements(UBFeaturesController::shapesPath);
+    mActionBar->updateButtons(controller->getCurrentElement());
     centralWidget->switchTo(UBFeaturesCentralWidget::MainList);
 }
 
 void UBFeaturesWidget::showRoot()
 {
+    mActionBar->cleanText();
+    mActionBar->setCurrentState(IN_ROOT);
     controller->siftElements(UBFeaturesController::rootPath);
     centralWidget->switchTo(UBFeaturesCentralWidget::MainList);
 }
@@ -210,9 +223,10 @@ void UBFeaturesWidget::deleteElements( const UBFeaturesMimeData * mimeData )
 
     QList<UBFeature> featuresList = mimeData->features();
 
-    foreach ( UBFeature curFeature, featuresList ) {
-        if ( curFeature.inTrash()) {
-            controller->deleteItem(curFeature.getFullPath());
+    foreach (UBFeature curFeature, featuresList) {
+        if (!curFeature.isDeletable()) continue;
+        if (curFeature.inTrash()) {
+            controller->deleteItem(curFeature);
 
         } else {
            controller->moveToTrash(curFeature, true);
@@ -492,11 +506,23 @@ void UBFeaturesListView::dropEvent( QDropEvent *event )
     QListView::dropEvent( event );
 }
 
-void UBFeaturesListView::thumbnailSizeChanged( int value )
+namespace {
+QSize tileSize(int extent)
+{
+    return QSize(qMax(66, extent + 26), qMax(58, extent + 32));
+}
+
+}
+
+void UBFeaturesListView::setThumbnailExtent(int value)
 {
     setIconSize(QSize(value, value));
-    setGridSize(QSize(value + 20, value + 20 ));
+    setGridSize(tileSize(value));
+}
 
+void UBFeaturesListView::thumbnailSizeChanged(int value)
+{
+    setThumbnailExtent(value);
     UBSettings::settings()->featureSliderPosition->set(value);
 }
 
@@ -1132,7 +1158,7 @@ UBFeatureItemButton::~UBFeatureItemButton()
 
 QVariant UBFeaturesModel::data(const QModelIndex &index, int role) const
 {
-    if (!index.isValid())
+    if (!index.isValid() || index.row() >= featuresList->size())
         return QVariant();
 
     if (role == Qt::DisplayRole) {
@@ -1140,7 +1166,10 @@ QVariant UBFeaturesModel::data(const QModelIndex &index, int role) const
     }
 
     else if (role == Qt::DecorationRole) {
-        return QIcon( QPixmap::fromImage(featuresList->at(index.row()).getThumbnail()));
+        const UBFeature &feature = featuresList->at(index.row());
+        if (!feature.themeIcon().isEmpty())
+            return UBUiTheme::icon(feature.themeIcon());
+        return QIcon(QPixmap::fromImage(feature.getThumbnail()));
 
     } else if (role == Qt::UserRole) {
         return featuresList->at(index.row()).getVirtualPath();
@@ -1152,7 +1181,10 @@ QVariant UBFeaturesModel::data(const QModelIndex &index, int role) const
     }
     else if (role == Qt::ToolTipRole)
     {
-        return featuresList->at(index.row()).getDisplayName();
+        const auto &item = featuresList->at(index.row());
+        if (item.isFolder() || item.inTrash() || item.getType() == FEATURE_DOCUMENT)
+            return item.getDisplayName();
+        return item.getDisplayName() + QStringLiteral("\n双击或拖到白板上使用");
     }
 
     return QVariant();
@@ -1214,11 +1246,13 @@ bool UBFeaturesModel::dropMimeData(const QMimeData *mimeData, Qt::DropAction act
     }
 
     if (dataFromSameModel) {
+        bool changed = false;
         QList<UBFeature> featList = fMimeData->features();
         for (int i = 0; i < featList.count(); i++) {
             UBFeature sourceElement = featList.at(i);
-            moveData(sourceElement, parentFeature, Qt::MoveAction, true);
+            changed |= moveData(sourceElement, parentFeature, Qt::MoveAction, true);
         }
+        return changed;
     } else if (mimeData->hasUrls()) {
         QList<QUrl> urlList = mimeData->urls();
         foreach (QUrl curUrl, urlList) {
@@ -1330,98 +1364,75 @@ bool UBFeaturesModel::removeRow(  int row, const QModelIndex & parent )
     return true;
 }
 
-void UBFeaturesModel::moveData(const UBFeature &source, const UBFeature &destination
-                               , Qt::DropAction action = Qt::CopyAction, bool deleteManualy)
+bool UBFeaturesModel::moveData(const UBFeature &source, const UBFeature &destination,
+                                Qt::DropAction action, bool removeSourceRow)
 {
-    UBFeaturesController *curController = qobject_cast<UBFeaturesController *>(QObject::parent());
-    if (!curController)
-        return;
-
-    QString sourcePath = source.getFullPath().toLocalFile();
-    QString sourceVirtualPath = source.getVirtualPath();
-
-    UBFeatureElementType sourceType = source.getType();
-    QImage sourceIcon = source.getThumbnail();
-
-    if (sourceType == FEATURE_INTERNAL) {
-        qWarning() << "Built-in tools cannot be moved";
-        return;
-    }
-
-    Q_ASSERT( QFileInfo( sourcePath ).exists() );
+    auto *controller = qobject_cast<UBFeaturesController *>(QObject::parent());
+    if (!controller || (action != Qt::MoveAction && action != Qt::CopyAction)
+            || !source.isDeletable() || !destination.isFolder())
+        return false;
 
     UBFeature dest = destination;
+    if (dest.getType() == FEATURE_CATEGORY && dest.getName() == "root")
+        dest = controller->getDestinationFeatureForUrl(source.getFullPath());
 
-    if (destination.getType() == FEATURE_CATEGORY && destination.getName() == "root")
-    {
-        // determine default category from file name
-        dest = curController->getDestinationFeatureForUrl(destination.getUrl());
+    if (!dest.getFullPath().isLocalFile() || dest.isBuiltIn()) return false;
+    const QFileInfo info(source.getFullPath().toLocalFile());
+    const QString from = info.absoluteFilePath();
+    const QDir folder(dest.getFullPath().toLocalFile());
+    if (!info.exists() || !folder.exists() || info.isRoot() || info.isSymLink())
+        return false;
+    // Never copy a directory into itself (including via a junction).
+    if (info.isDir() && (folder.canonicalPath() + '/').startsWith(info.canonicalFilePath() + '/', Qt::CaseInsensitive))
+        return false;
+
+    QString name = info.fileName();
+    QString to = folder.absoluteFilePath(name);
+    if (!from.compare(to, Qt::CaseInsensitive)) return false;
+    if (dest.getType() == FEATURE_TRASH) {
+        for (int n = 2; QFileInfo::exists(to); ++n) {
+            name = info.completeBaseName() + QStringLiteral(" (%1)").arg(n);
+            if (!info.suffix().isEmpty()) name += "." + info.suffix();
+            to = folder.absoluteFilePath(name);
+        }
+    }
+    // The general-purpose copy helper treats an already existing destination
+    // as success. Never pair it with unconditional deletion of the source.
+    if (QFileInfo::exists(to)) {
+        UBApplication::showMessage(QStringLiteral("目标文件夹已有同名素材，原文件已保留。"));
+        return false;
+    }
+    const bool moving = action == Qt::MoveAction;
+    if (!(moving ? QDir().rename(from, to) : UBFileSystemUtils::copy(from, to))) {
+        UBApplication::showMessage(QStringLiteral("未能移动或复制素材，原文件已保留。"));
+        return false;
     }
 
-    QString name = QFileInfo( sourcePath ).fileName();
-    QString destPath = dest.getFullPath().toLocalFile();
-
-    QString destVirtualPath = dest.getFullVirtualPath();
-    QString destFullPath = destPath + "/" + name;
-
-    if (sourcePath.compare(destFullPath, Qt::CaseInsensitive) == 0)
-    {
-        // source and dest are identical - do nothing
-        return;
-    }
-
-    UBFileSystemUtils::copy(sourcePath, destFullPath);
-    if (action == Qt::MoveAction) {
-        curController->deleteItem( source.getFullPath() );
-    }
-
-    //Passing all the source container ubdating dependancy pathes
-    if (sourceType == FEATURE_FOLDER) {
-        for (int i = 0; i < featuresList->count(); i++) {
-
-            UBFeature &curFeature = (*featuresList)[i];
-
-            QString curFeatureFullPath = curFeature.getFullPath().toLocalFile();
-            QString curFeatureVirtualPath = curFeature.getVirtualPath();
-
-            if (curFeatureFullPath.contains(sourcePath) && curFeatureFullPath != sourcePath) {
-
-                UBFeature copyFeature = curFeature;
-                QUrl newPath = QUrl::fromLocalFile(curFeatureFullPath.replace(sourcePath, destFullPath));
-                QString newVirtualPath = curFeatureVirtualPath.replace(sourceVirtualPath, destVirtualPath);
-                //when copying to trash don't change the real path
-                if (dest.getType() != FEATURE_TRASH) {
-                    // processing copy or move action for real FS
-                    if (action == Qt::CopyAction) {
-                        copyFeature.setFullPath(newPath);
-                    } else {
-                        curFeature.setFullPath(newPath);
-                    }
-                }
-                // processing copy or move action for virtual FS
-                if (action == Qt::CopyAction) {
-                    copyFeature.setFullVirtualPath(newVirtualPath);
-                } else {
-                    curFeature.setFullVirtualPath(newVirtualPath);
-                }
-
-                if (action == Qt::CopyAction) {
-                    addItem(copyFeature);
-                }
+    const QString target = dest.getFullVirtualPath() + "/" + name;
+    if (source.getType() == FEATURE_FOLDER) {
+        const QString oldRoot = source.getFullVirtualPath();
+        const int count = featuresList->size();
+        for (int i = 0; i < count; ++i) {
+            UBFeature child = featuresList->at(i);
+            const QString path = child.getFullPath().toLocalFile();
+            const QString parent = child.getVirtualPath();
+            if (!path.startsWith(from + '/') || (parent != oldRoot && !parent.startsWith(oldRoot + '/')))
+                continue;
+            child.setFullPath(QUrl::fromLocalFile(to + path.mid(from.size())));
+            child.setFullVirtualPath(target + parent.mid(oldRoot.size()));
+            if (moving) {
+                (*featuresList)[i] = child;
+                emit dataChanged(index(i, 0), index(i, 0));
+            } else {
+                addItem(child);
             }
         }
     }
 
-    UBFeature newElement( destVirtualPath + "/" + name, sourceIcon, name, QUrl::fromLocalFile(destFullPath), sourceType );
-    addItem(newElement);
-
-    if (deleteManualy) {
-        deleteItem(source);
-    }
-
-// Commented because of crashes on mac. But works fine. It is not predictable behavior.
-// Please uncomment it if model will not refreshes
-//   emit dataRestructured();.
+    const UBFeature result(target, source.getThumbnail(), name, QUrl::fromLocalFile(to), source.getType());
+    if (moving && removeSourceRow) deleteItem(source);
+    addItem(result);
+    return true;
 }
 
 Qt::ItemFlags UBFeaturesModel::flags( const QModelIndex &index ) const
@@ -1490,7 +1501,8 @@ bool UBFeaturesSearchProxyModel::filterAcceptsRow( int sourceRow, const QModelIn
 
     return isFile
             && feature.getFullVirtualPath().contains(mFilterPrefix)
-            && filterRegularExpression().match( feature.getName() ).hasMatch();
+            && (filterRegularExpression().match(feature.getDisplayName()).hasMatch()
+                || filterRegularExpression().match(feature.getName()).hasMatch());
 }
 
 bool UBFeaturesPathProxyModel::filterAcceptsRow( int sourceRow, const QModelIndex & sourceParent )const
@@ -1505,52 +1517,74 @@ bool UBFeaturesPathProxyModel::filterAcceptsRow( int sourceRow, const QModelInde
 
 }
 
-QString    UBFeaturesItemDelegate::displayText ( const QVariant & value, const QLocale & locale ) const
+namespace {
+void paintTileBackground(QPainter *painter, const QRect &rect, QStyle::State state)
 {
-    Q_UNUSED(locale)
-
-    QString text = value.toString();
-    text = text.replace(".wgt", "");
-    text = text.replace(".wgs", "");
-    text = text.replace(".swf","");
-    if (listView)
-    {
-        const QFontMetrics fm = listView->fontMetrics();
-        const QSize iSize = listView->gridSize();
-        return fm.elidedText( text, Qt::ElideRight, iSize.width() );
-    }
-    return text;
+    const bool selected = state & QStyle::State_Selected;
+    const bool focus = state & QStyle::State_HasFocus;
+    if (!selected && !focus && !(state & QStyle::State_MouseOver))
+        return;
+    painter->setRenderHint(QPainter::Antialiasing);
+    painter->setPen(selected || focus ? QPen(QColor("#9cbbfb")) : QPen(Qt::NoPen));
+    painter->setBrush(QColor(selected ? "#eaf1ff" : "#f1f5fb"));
+    painter->drawRoundedRect(rect.adjusted(2, 2, -2, -2), 7, 7);
 }
 
-UBFeaturesPathItemDelegate::UBFeaturesPathItemDelegate(QObject *parent) : QStyledItemDelegate(parent)
+QFont tileFont(const QStyleOptionViewItem &option)
 {
-    arrowPixmap = new QPixmap(":images/navig_arrow.png");
+    QFont font = option.font;
+    font.setPixelSize(12);
+    return font;
+}
 }
 
-QString    UBFeaturesPathItemDelegate::displayText ( const QVariant & value, const QLocale & locale ) const
+QSize UBFeaturesItemDelegate::sizeHint(const QStyleOptionViewItem &option, const QModelIndex &) const
 {
-    Q_UNUSED(value)
-    Q_UNUSED(locale)
-
-    return QString();
+    return tileSize(option.decorationSize.width());
 }
 
-void UBFeaturesPathItemDelegate::paint( QPainter *painter, const QStyleOptionViewItem &option, const QModelIndex &index) const
+QString UBFeaturesItemDelegate::displayText(const QVariant &value, const QLocale &) const
 {
-    UBFeature feature = index.data( Qt::UserRole + 1 ).value<UBFeature>();
-    QRect rect = option.rect;
-    if ( !feature.getFullPath().isEmpty() )
-    {
-        painter->drawPixmap( rect.left() - 10, rect.center().y() - 5, *arrowPixmap );
-    }
-    painter->drawImage( rect.left() + 5, rect.center().y() - 5, feature.getThumbnail().scaledToHeight( 30, Qt::SmoothTransformation ) );
+    const QString name = value.toString();
+    return name.endsWith(".wgt") || name.endsWith(".wgs") || name.endsWith(".swf")
+            ? name.chopped(4) : name;
 }
 
-UBFeaturesPathItemDelegate::~UBFeaturesPathItemDelegate()
+void UBFeaturesItemDelegate::paint(QPainter *painter, const QStyleOptionViewItem &option, const QModelIndex &index) const
 {
-    if ( arrowPixmap )
-    {
-        delete arrowPixmap;
-        arrowPixmap = NULL;
-    }
+    painter->save();
+    const QRect cell = option.rect;
+    paintTileBackground(painter, cell, option.state);
+    const auto feature = index.data(Qt::UserRole + 1).value<UBFeature>();
+    const bool tool = feature.isFolder() || !feature.themeIcon().isEmpty();
+    const int extent = option.decorationSize.width();
+    const int side = tool ? qBound(22, extent * 3 / 4, 56) : extent;
+    QRect iconRect(0, 0, side, side);
+    iconRect.moveCenter(cell.adjusted(0, 3, 0, -20).center());
+    const bool selected = option.state & QStyle::State_Selected;
+    qvariant_cast<QIcon>(index.data(Qt::DecorationRole)).paint(
+        painter, iconRect, Qt::AlignCenter, QIcon::Normal, selected ? QIcon::On : QIcon::Off);
+    painter->setFont(tileFont(option));
+    painter->setPen(QColor(selected ? "#1d4ed8" : "#334155"));
+    const QRect caption = cell.adjusted(4, cell.height() - 24, -4, -4);
+    const QString text = displayText(index.data(), option.locale);
+    painter->drawText(caption, Qt::AlignCenter, painter->fontMetrics().elidedText(text, Qt::ElideRight, caption.width()));
+    painter->restore();
+}
+
+void UBFeaturesPathItemDelegate::paint(QPainter *painter, const QStyleOptionViewItem &option, const QModelIndex &index) const
+{
+    painter->save();
+    const QRect cell = option.rect;
+    paintTileBackground(painter, cell, option.state);
+    const bool root = index.data(Qt::UserRole + 1).value<UBFeature>().getFullPath().isEmpty();
+    const QString text = root ? QStringLiteral("资源库") : index.data().toString();
+    const QIcon icon = root ? UBUiTheme::icon("home") : UBUiTheme::icon("next");
+    icon.paint(painter, QRect(cell.left() + 6, cell.center().y() - 8, 16, 16));
+    painter->setFont(tileFont(option));
+    painter->setPen(QColor(root ? "#2563eb" : "#334155"));
+    const QRect label = cell.adjusted(27, 0, -4, 0);
+    painter->drawText(label, Qt::AlignVCenter | Qt::AlignLeft,
+                      painter->fontMetrics().elidedText(text, Qt::ElideRight, label.width()));
+    painter->restore();
 }

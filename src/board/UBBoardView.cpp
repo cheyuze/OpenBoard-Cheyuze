@@ -153,6 +153,22 @@ UBBoardView::~UBBoardView ()
 
 void UBBoardView::init ()
 {
+    // One lifetime connection; ordinary short clicks stop the timer before
+    // it fires and must not leave a growing list of pending connections.
+    connect(&mLongPressTimer, &QTimer::timeout, this, &UBBoardView::longPressEvent);
+    mInkRetry.setSingleShot(true);
+    connect(&mInkRetry, &QTimer::timeout, this, [this] {
+        // One trailing refresh after motion settles. A paint event for the
+        // tip does not guarantee earlier portions of the drag are on screen.
+        if (isVisible() && hasActiveStroke()) {
+            mUnpaintedInk |= mPendingInk;
+            const auto requested = mUnpaintedInk;
+            viewport()->repaint(requested);
+        } else {
+            mUnpaintedInk = {};
+        }
+        mPendingInk = {};
+    });
     connect (UBSettings::settings ()->boardPenPressureSensitive, SIGNAL (changed (QVariant)),
              this, SLOT (settingChanged (QVariant)));
 
@@ -546,6 +562,17 @@ void UBBoardView::keyPressEvent (QKeyEvent *event)
 
 bool UBBoardView::event (QEvent * e)
 {
+    // An in-flight stroke is not on the undo stack yet. Even the very first
+    // stroke must handle Undo when the shared action is still disabled.
+    if (bIsControl && (e->type() == QEvent::ShortcutOverride || e->type() == QEvent::KeyPress)
+            && hasActiveStroke() && static_cast<QKeyEvent*>(e)->matches(QKeySequence::Undo)) {
+        e->accept();
+        if (e->type() == QEvent::KeyPress)
+            mController->undo();
+        return true;
+    }
+    if (bIsControl && (e->type() == QEvent::Hide || e->type() == QEvent::WindowDeactivate))
+        finishActiveStroke();
     if ((bIsControl || bIsDesktop)
             && (e->type() == QEvent::Hide || e->type() == QEvent::WindowDeactivate))
         hideLaserPointer();
@@ -771,6 +798,11 @@ void UBBoardView::tabletEvent (QTabletEvent * event)
 
     switch (event->type ()) {
     case QEvent::TabletPress: {
+        if (bIsControl && mTabletStylusIsPressed)
+            finishActiveStroke(); // A previous release may have been lost outside the window.
+        mInkRetry.stop();
+        mPendingInk = {};
+        mUnpaintedInk = {};
         mTabletStylusIsPressed = true;
         scene()->inputDevicePress (scenePos, pressure, event->modifiers());
 
@@ -786,6 +818,8 @@ void UBBoardView::tabletEvent (QTabletEvent * event)
 
     }
     case QEvent::TabletRelease: {
+        if (bIsControl && !mTabletStylusIsPressed)
+            break; // An interruption already committed that contact.
         UBStylusTool::Enum currentTool = (UBStylusTool::Enum)dc->stylusTool ();
         scene ()->setToolCursor (currentTool);
         setToolCursor (currentTool);
@@ -1462,8 +1496,6 @@ void UBBoardView::longPressEvent()
     UBDrawingController *drawingController = UBDrawingController::drawingController();
     UBStylusTool::Enum currentTool = (UBStylusTool::Enum)UBDrawingController::drawingController ()->stylusTool ();
 
-    disconnect(&mLongPressTimer, SIGNAL(timeout()), this, SLOT(longPressEvent()));
-
     if (UBStylusTool::Selector == currentTool)
     {
         drawingController->setStylusTool(UBStylusTool::Play);
@@ -1543,8 +1575,12 @@ void UBBoardView::mousePressEvent (QMouseEvent *event)
     if (event->button () == Qt::LeftButton && isInteractive())
     {
         int currentTool = (UBStylusTool::Enum)UBDrawingController::drawingController ()->stylusTool ();
-        if (!mTabletStylusIsPressed)
+        if (!mTabletStylusIsPressed) {
+            mInkRetry.stop();
+            mPendingInk = {};
+            mUnpaintedInk = {};
             mMouseButtonIsPressed = true;
+        }
 
         switch (currentTool) {
         case UBStylusTool::ZoomIn :
@@ -1582,7 +1618,6 @@ void UBBoardView::mousePressEvent (QMouseEvent *event)
                 }
             }
 
-            connect(&mLongPressTimer, SIGNAL(timeout()), this, SLOT(longPressEvent()));
             if (!getMovingItem() && !mController->cacheIsVisible())
                 mLongPressTimer.start();
 
@@ -1648,7 +1683,6 @@ void UBBoardView::mousePressEvent (QMouseEvent *event)
             }
             if (scene () && !mTabletStylusIsPressed) {
                 if (currentTool == UBStylusTool::Eraser) {
-                    connect(&mLongPressTimer, SIGNAL(timeout()), this, SLOT(longPressEvent()));
                     mLongPressTimer.start();
                 }
                 scene()->inputDevicePress(mapToScene(UBGeometryUtils::pointConstrainedInRect(event->pos(), rect())), 1., event->modifiers());
@@ -2241,8 +2275,34 @@ void UBBoardView::mouseReleaseEvent (QMouseEvent *event)
         updateSelectorHover(eventPosition);
 }
 
+bool UBBoardView::hasActiveStroke() const
+{
+    if (!bIsControl || !(mMouseButtonIsPressed || mTabletStylusIsPressed))
+        return false;
+    auto *dc = UBDrawingController::drawingController();
+    const int tool = dc->stylusTool();
+    return tool == UBStylusTool::Pen || tool == UBStylusTool::Marker || tool == UBStylusTool::Eraser
+            || (tool == UBStylusTool::Line && dc->lineGeometryMode() != UBDrawingController::PolygonGeometry);
+}
+
+bool UBBoardView::finishActiveStroke()
+{
+    if (!hasActiveStroke())
+        return false;
+    // Clear view state before the scene emits synchronous undo-stack signals.
+    mLongPressTimer.stop();
+    mMouseButtonIsPressed = mTabletStylusIsPressed = mPendingStylusReleaseEvent = false;
+    setMovingItem(nullptr);
+    const auto current = scene();
+    return current && current->inputDeviceRelease();
+}
+
 void UBBoardView::forcedTabletRelease ()
 {
+    if (hasActiveStroke()) {
+        finishActiveStroke();
+        return;
+    }
     mTolerantShapePress = false;
     if (mMiddleButtonPanActive)
     {
@@ -2438,18 +2498,72 @@ void UBBoardView::dropEvent (QDropEvent *event)
 
 void UBBoardView::resizeEvent (QResizeEvent * event)
 {
-    const qreal maxWidth = width () * 10;
-    const qreal maxHeight = height () * 10;
-
-    setSceneRect (-(maxWidth / 2), -(maxHeight / 2), maxWidth, maxHeight);
-    centerOn (0, 0);
+    // QGraphicsView receives the viewport resize, not the top-level resize.
+    // Sample the *old* viewport before Qt recomputes scrollbar ranges.
+    const bool control = mController && mController->controlView() == this;
+    if (control && event->oldSize().isValid() && !event->oldSize().isEmpty()
+            && scene() && scene() == mController->activeScene()) {
+        const auto previousCenter = QPointF(event->oldSize().width() / 2.,
+                                            event->oldSize().height() / 2.);
+        scene()->setViewState(UBGraphicsScene::SceneViewState(
+                mController->currentZoom(), 0, 0,
+                viewportTransform().inverted().map(previousCenter)));
+    }
+    QGraphicsView::resizeEvent(event);
+    if (!control || !scene()) {
+        setSceneRect(-width() * 5., -height() * 5., width() * 10., height() * 10.);
+        centerOn(0, 0);
+    }
 
     emit resized (event);
 }
 
+void UBBoardView::repaintInk(const QRect &damage)
+{
+    if (damage.isEmpty() || !isVisible()) return;
+    // Keep immediate pen feedback. Batch a second pass over only the trail
+    // (not its rectangular hull) so missed intermediate updates can recover
+    // without a full-screen refresh on every move or a busy refresh loop.
+    if (hasActiveStroke()) {
+        mPendingInk |= damage;
+        // Debounce, don't sample periodically: an earlier scheduled refresh
+        // may itself be lost in the same burst. Keep the damage until the
+        // pointer rests. Bound region complexity on very long diagonal paths.
+        if (mPendingInk.rectCount() > 96)
+            mPendingInk = QRegion(mPendingInk.boundingRect());
+        mInkRetry.start(32);
+        // A skipped paint may have cleared a larger, coalesced rectangle
+        // than we asked for. Retry the active trail on the next input, not
+        // just the very last tip. Healthy moves still paint only the tip.
+        if (mUnpaintedInk.isEmpty())
+            mUnpaintedInk = QRegion(damage);
+        else {
+            // Adjacent dirty regions can round in opposite directions on
+            // a fractional-DPI screen. Repair them in one contiguous pass.
+            mUnpaintedInk = QRegion(mUnpaintedInk.boundingRect() | mPendingInk.boundingRect());
+        }
+        mUnpaintedInk &= viewport()->rect();
+        const auto requested = mUnpaintedInk;
+        viewport()->repaint(requested);
+        return;
+    }
+    viewport()->repaint(damage);
+}
+
 void UBBoardView::paintEvent(QPaintEvent *event)
 {
-    QGraphicsView::paintEvent(event);
+    // The backing store rounds the clipping edge to physical pixels. Include
+    // the neighboring stroke segments in the scene lookup even if only their
+    // antialiased edges reach that clip. Qt still clips actual painting to
+    // the original exposed pixels.
+    if (!mPendingInk.isEmpty() && mPendingInk.intersects(event->rect()) && hasActiveStroke()) {
+        QPaintEvent lookup(event->rect().adjusted(-3, -3, 3, 3).intersected(viewport()->rect()));
+        QGraphicsView::paintEvent(&lookup);
+    } else {
+        QGraphicsView::paintEvent(event);
+    }
+    if (!mUnpaintedInk.isEmpty())
+        mUnpaintedInk -= event->region();
 
     // ignore paint events under the left palette
     int paletteWidth = UBApplication::boardController->paletteManager()->leftPalette()->width();

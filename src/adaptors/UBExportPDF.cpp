@@ -80,7 +80,10 @@ bool UBExportPDF::associatedActionactionAvailableFor(const QModelIndex &selected
 
 bool UBExportPDF::persistsDocument(std::shared_ptr<UBDocumentProxy> pDocumentProxy, const QString& filename)
 {
-    QPdfWriter pdfWriter(filename);
+    QSaveFile output(filename);
+    if (!pDocumentProxy || pDocumentProxy->pageCount() <= 0 || !output.open(QIODevice::WriteOnly))
+        return false;
+    QPdfWriter pdfWriter(&output);
 
     qDebug() << "exporting document to PDF" << filename;
 
@@ -102,6 +105,11 @@ bool UBExportPDF::persistsDocument(std::shared_ptr<UBDocumentProxy> pDocumentPro
     for(int pageIndex = 0 ; pageIndex < existingPageCount; pageIndex++) {
 
         std::shared_ptr<UBGraphicsScene> scene = UBPersistenceManager::persistenceManager()->loadDocumentScene(pDocumentProxy, pageIndex);
+        if (!scene || scene->property("unavailablePdfPage").toBool())
+        {
+            UBApplication::showMessage(QStringLiteral("第 %1 页或其 PDF 附件无法读取，已停止导出。").arg(pageIndex + 1));
+            return false;
+        }
         UBApplication::showMessage(tr("Exporting page %1 of %2").arg(pageIndex + 1).arg(existingPageCount));
 
         // set background to white, no crossing for PDF output
@@ -149,10 +157,7 @@ bool UBExportPDF::persistsDocument(std::shared_ptr<UBDocumentProxy> pDocumentPro
         scene->setBackground(isDark, pageBackground);
     }
 
-    if(!painterNeedsBegin)
-        pdfPainter.end();
-
-    return true;
+    return !painterNeedsBegin && pdfPainter.end() && output.commit();
 }
 
 QString UBExportPDF::exportExtention()

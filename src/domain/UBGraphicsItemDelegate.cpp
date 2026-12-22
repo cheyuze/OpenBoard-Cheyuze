@@ -60,7 +60,25 @@
 #include "frameworks/UBFileSystemUtils.h"
 #include "board/UBDrawingController.h"
 
+#include "gui/UBUiTheme.h"
+#include <QFileInfo>
+#include <QStyleOptionGraphicsItem>
 #include "core/memcheck.h"
+
+namespace {
+QString libraryGlyph(QGraphicsItem *item, const QString &path)
+{
+    if (!dynamic_cast<UBGraphicsWidgetItem *>(item) && !dynamic_cast<UBGraphicsMediaItem *>(item))
+        return {};
+    static const QHash<QString, QString> glyphs{
+        {"close", "trash"}, {"duplicate", "copy"}, {"menu", "more"},
+        {"z_layer_up", "layerup"}, {"z_layer_down", "layerdown"},
+        {"play", "play"}, {"pause", "pause"}, {"stop", "stopmedia"},
+        {"soundOn", "volume"}, {"soundOff", "muted"}
+    };
+    return glyphs.value(QFileInfo(path).baseName());
+}
+}
 
 DelegateButton::DelegateButton(const QString & fileName, QGraphicsItem* pDelegated, QGraphicsItem * parent, Qt::WindowFrameSection section)
     : QGraphicsSvgItem(fileName, parent)
@@ -71,7 +89,12 @@ DelegateButton::DelegateButton(const QString & fileName, QGraphicsItem* pDelegat
     , mPressProgres(0)
     , mShowProgressIndicator(false)
     , mButtonAlignmentSection(section)
+    , mLibraryGlyph(libraryGlyph(pDelegated, fileName))
 {
+    if (!mLibraryGlyph.isEmpty()) {
+        setAcceptHoverEvents(true);
+        setCursor(Qt::PointingHandCursor);
+    }
     setAcceptedMouseButtons(Qt::LeftButton);
     setData(UBGraphicsItemData::ItemLayerType, QVariant(UBItemLayerType::Control));
     setCacheMode(QGraphicsItem::NoCache); /* because of SANKORE-1017: this allows pixmap to be refreshed when grabbing window, thus teacher screen is synchronized with main screen. */
@@ -84,6 +107,13 @@ DelegateButton::~DelegateButton()
 
 void DelegateButton::setFileName(const QString & fileName)
 {
+    const QString glyph = libraryGlyph(mDelegated, fileName);
+    if (!glyph.isEmpty() && !mLibraryGlyph.isEmpty()) {
+        mLibraryGlyph = glyph;
+        update();
+        return;
+    }
+    mLibraryGlyph = glyph;
     QGraphicsSvgItem::setSharedRenderer(new QSvgRenderer (fileName, this));
 }
 
@@ -126,7 +156,21 @@ void DelegateButton::paint(QPainter *painter, const QStyleOptionGraphicsItem *op
 {
     painter->save();
     painter->setCompositionMode(QPainter::CompositionMode_SourceOver);
-    QGraphicsSvgItem::paint(painter, option, widget);
+    if (mLibraryGlyph.isEmpty()) {
+        QGraphicsSvgItem::paint(painter, option, widget);
+    } else {
+        painter->setRenderHint(QPainter::Antialiasing);
+        const bool active = mIsPressed || (option->state & QStyle::State_MouseOver);
+        const QRectF box = boundingRect().adjusted(1,1,-1,-1);
+        painter->setPen(QPen(QColor(active ? "#96b9ff" : "#cfdaea"), 1));
+        painter->setBrush(QColor(active ? "#eaf1ff" : "#ffffff"));
+        painter->drawRoundedRect(box, 6, 6);
+        const int edge = qMax(12, qRound(qMin(box.width(), box.height()) * .68));
+        QRect target(0, 0, edge, edge);
+        target.moveCenter(box.center().toPoint());
+        UBUiTheme::icon(mLibraryGlyph).paint(painter, target, Qt::AlignCenter, QIcon::Normal,
+                                            active ? QIcon::On : QIcon::Off);
+    }
     painter->restore();
 
     if (mIsPressed && mShowProgressIndicator) {
@@ -1034,9 +1078,10 @@ void UBGraphicsToolBarItem::paint(QPainter *painter, const QStyleOptionGraphicsI
     QPainterPath path;
     path.addRoundedRect(rect(), 10, 10);
 
-    setBrush(QBrush(UBSettings::paletteColor));
-
-    painter->fillPath(path, brush());
+    if (dynamic_cast<UBGraphicsMediaItem *>(parentItem()))
+        painter->fillPath(path, QColor(255, 255, 255, 248));
+    else
+        painter->fillPath(path, UBSettings::paletteColor);
 }
 
 MediaTimer::MediaTimer(QGraphicsItem * parent): QGraphicsRectItem(parent)
@@ -1310,10 +1355,14 @@ void MediaTimer::paint(QPainter *p, const QStyleOptionGraphicsItem *option, QWid
     Q_UNUSED(option);
     Q_UNUSED(widget);
 
-    if (smallPoint)
-        drawString(digitStr, *p, &points, false);
-    else
-        drawString(digitStr, *p, 0, false);
+    p->save();
+    p->setPen(QColor("#334155"));
+    QFont font = p->font();
+    font.setPixelSize(qBound(10, qRound(rect().height() * .48), 15));
+    font.setWeight(QFont::DemiBold);
+    p->setFont(font);
+    p->drawText(rect(), Qt::AlignCenter, digitStr);
+    p->restore();
 }
 
 void MediaTimer::internalSetString(const QString& s)
@@ -1453,26 +1502,24 @@ void DelegateMediaControl::paint(QPainter *painter,
     Q_UNUSED(option);
     Q_UNUSED(widget);
 
-    QPainterPath path;
-
-    path.addRoundedRect(mSeecArea, mSeecArea.height()/2, mSeecArea.height()/2);
-    painter->fillPath(path, brush());
-
-    qreal frameWidth = mSeecArea.height() / 2;
-    int position = frameWidth;
-
-    if (mTotalTimeInMs > 0)
-    {
-        position = frameWidth + ((mSeecArea.width() - (2 * frameWidth)) / mTotalTimeInMs) * mCurrentTimeInMs;
-    }
-
-    int clearance = 2;
-    int radius = frameWidth-clearance;
-    QRectF r(position - radius, clearance+mSeecAreaBorderHeight, radius * 2, radius * 2);
-
-    painter->setBrush(UBSettings::documentViewLightColor);
-    painter->setPen(Qt::black);
-    painter->drawEllipse(r);
+    const qreal half = mSeecArea.height() / 2;
+    const qreal length = mSeecArea.width() - 2 * half;
+    if (length <= 0 || half <= 0) return;
+    const qreal fraction = mTotalTimeInMs > 0
+            ? qBound<qreal>(0, qreal(mCurrentTimeInMs) / mTotalTimeInMs, 1) : 0;
+    const QPointF start(half, mSeecArea.center().y());
+    const QPointF end = start + QPointF(length, 0);
+    const QPointF pos = start + QPointF(length * fraction, 0);
+    painter->save();
+    painter->setRenderHint(QPainter::Antialiasing);
+    painter->setPen(QPen(QColor("#dbe2eb"), 4, Qt::SolidLine, Qt::RoundCap));
+    painter->drawLine(start, end);
+    painter->setPen(QPen(QColor("#2563eb"), 4, Qt::SolidLine, Qt::RoundCap));
+    painter->drawLine(start, pos);
+    painter->setPen(QPen(Qt::white, 1));
+    painter->setBrush(QColor("#2563eb"));
+    painter->drawEllipse(pos, 5, 5);
+    painter->restore();
 }
 
 

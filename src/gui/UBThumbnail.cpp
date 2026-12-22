@@ -25,6 +25,7 @@
 #include <QGraphicsPixmapItem>
 #include <QSvgRenderer>
 
+#include "adaptors/UBThumbnailAdaptor.h"
 #include "board/UBDrawingController.h"
 #include "document/UBDocument.h"
 #include "domain/UBGraphicsScene.h"
@@ -64,7 +65,14 @@ UBThumbnail::UBThumbnail()
 
 void UBThumbnail::setPixmap(const QPixmap& pixmap)
 {
-    mPixmapItem->setPixmap(pixmap);
+    if (!pixmap.isNull()) {
+        mPixmapItem->setPixmap(pixmap);
+        return;
+    }
+    // A missing or unreadable JPEG must not collapse the card or divide by zero.
+    QPixmap empty(400, 225);
+    empty.fill(Qt::white);
+    mPixmapItem->setPixmap(empty);
 }
 
 QPixmap UBThumbnail::pixmap() const
@@ -215,15 +223,10 @@ void UBThumbnail::adjustThumbnail()
 
     if (pageScene)
     {
-        // get the used area of the scene
-        auto mSceneRect = pageScene->normalizedSceneRect();
-
-        // expand the scene rect so that it has the aspect ratio of the pixmap
         const QSizeF pSize = pixmap().size();
-        const QPointF center = mSceneRect.center();
-        const QSizeF sceneSize = pSize.scaled(mSceneRect.size(), Qt::KeepAspectRatioByExpanding);
-        mSceneRect.setSize(sceneSize);
-        mSceneRect.moveCenter(center);
+        if (pSize.isEmpty())
+            return;
+        const auto mSceneRect = UBThumbnailAdaptor::previewRect(pageScene.get(), pSize.width() / pSize.height());
 
         // create a transformation from scene to pixmap coordinates
         const QRectF pixRect{{0, 0}, pSize};
@@ -285,15 +288,13 @@ void UBThumbnail::mousePressEvent(QGraphicsSceneMouseEvent* event)
 
 void UBThumbnail::paint(QPainter* painter, const QStyleOptionGraphicsItem* option, QWidget* widget)
 {
-    // paint a selection frame but only around the pixmap
-    if (isSelected())
-    {
-        const auto selectionRect = mapRectFromItem(mPixmapItem, mPixmapItem->boundingRect()) + cSelectionMargins;
-        painter->setRenderHint(QPainter::Antialiasing);
-        painter->setPen(pen());
-        painter->setBrush(Qt::NoBrush);
-        painter->drawRoundedRect(selectionRect, 5, 5);
-    }
+    const auto selectionRect = mapRectFromItem(mPixmapItem, mPixmapItem->boundingRect()) + cSelectionMargins;
+    painter->save();
+    painter->setRenderHint(QPainter::Antialiasing);
+    painter->setPen(isSelected() ? pen() : QPen(QColor("#cbd7e6"), 1.0));
+    painter->setBrush(Qt::NoBrush);
+    painter->drawRoundedRect(selectionRect, 5, 5);
+    painter->restore();
 
     // do not call superclass - do not paint the rectangle itself or the default dashed selection rectangle
 }

@@ -28,6 +28,9 @@ function translate() {
   let translation;
 
   switch (lang) {
+    case "zh":
+      translation = ["向左旋转", "向右旋转", "选择摄像头", "照片尺寸", "拍照"];
+      break;
     case "de":
       translation = de;
       break;
@@ -38,11 +41,12 @@ function translate() {
       return;
   }
 
-  for (ix = 0; ix < buttons.length; ++ix) {
+  for (let ix = 0; ix < buttons.length; ++ix) {
     // get the span below the button
     let span = buttons[ix].getElementsByTagName("span");
 
-    if (span) {
+    if (span.length) {
+      buttons[ix].setAttribute("aria-label", translation[ix]);
       span[0].textContent = translation[ix];
     }
   }

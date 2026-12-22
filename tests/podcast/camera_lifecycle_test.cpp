@@ -19,6 +19,24 @@ int main(int argc, char** argv)
     qputenv("QT_QPA_PLATFORM", "offscreen");
     QApplication app(argc, argv);
     UBCameraPreviewWindow preview;
+    if (cameraFormatScore({1920,1080},30) <= cameraFormatScore({1280,720},30)
+            || cameraFormatScore({1280,720},30) <= cameraFormatScore({1920,1080},15)
+            || cameraFormatScore({3840,2160},30) >= 0
+            || cameraFormatScore({640,480},30) < 0) {
+        std::printf("FAIL: fluid HD camera format selection\n");
+        return 1;
+    }
+    preview.setInteractionBounds({-1300,50,320,180});
+    const auto smallSize = preview.fittedSize(51);
+    const auto medium = preview.fittedSize(77);
+    const auto large = preview.fittedSize(115);
+    if (!(smallSize.width() < medium.width() && medium.width() < large.width())) {
+        std::printf("FAIL: camera presets collapsed to one value in a small region\n");
+        return 1;
+    }
+    preview.setInteractionBounds({0,0,3840,2160});
+    if (preview.fittedSize(12).width() != qRound(3840 * .08)) return 1;
+    std::printf("PASS: fluid HD format scoring, small and large capture sizing\n");
     QImage image(16, 16, QImage::Format_RGB32);
     image.fill(Qt::green);
     const QVideoFrame frame(image);

@@ -43,6 +43,9 @@
 #include "domain/UBResizableGraphicsItem.h"
 
 #include "gui/UBResources.h"
+#include "gui/UBUiTheme.h"
+#include "domain/UBGraphicsMediaItem.h"
+#include "domain/UBGraphicsWidgetItem.h"
 
 #include "core/memcheck.h"
 
@@ -142,6 +145,15 @@ UBGraphicsDelegateFrame::UBGraphicsDelegateFrame(UBGraphicsItemDelegate* pDelega
     mRotateButton->setCursor(UBResources::resources()->rotateCursor);
     mRotateButton->setVisible(mDelegate->testUBFlags(GF_REVOLVABLE));
 
+    mLibraryFrame = dynamic_cast<UBGraphicsMediaItem *>(delegated())
+            || dynamic_cast<UBGraphicsWidgetItem *>(delegated());
+    if (mLibraryFrame) {
+        // Keep the handle bounds for toolFromPos, paint the controls as a unit.
+        for (auto *icon : {mTopResizeGripSvgItem, mLeftResizeGripSvgItem, mRightResizeGripSvgItem,
+                           mBottomResizeGripSvgItem, mBottomRightResizeGripSvgItem, mRotateButton})
+            if (icon) icon->setOpacity(0);
+    }
+
     setAntiScale(1.0);
 
     initializeTransform();
@@ -188,6 +200,39 @@ void UBGraphicsDelegateFrame::paint(QPainter *painter, const QStyleOptionGraphic
 {
     Q_UNUSED(option);
     Q_UNUSED(widget);
+    if (mLibraryFrame) {
+        // Keep the existing drag/resize hit area but draw a light selection
+        // border, with high contrast against either dark video or a white lesson.
+        const qreal unit = mDelegate->antiScaleRatio();
+        const QRectF outline = rect().adjusted(mFrameWidth / 2, mFrameWidth / 2,
+                                               -mFrameWidth / 2, -mFrameWidth / 2);
+        painter->save();
+        painter->setRenderHint(QPainter::Antialiasing);
+        painter->setBrush(Qt::NoBrush);
+        painter->setPen(QPen(QColor("#ffffff"), 3 * unit));
+        painter->drawRoundedRect(outline, 4 * unit, 4 * unit);
+        painter->setPen(QPen(QColor(mDelegate->isLocked() ? "#94a3b8" : "#2563eb"), 1.4 * unit));
+        painter->drawRoundedRect(outline, 4 * unit, 4 * unit);
+        if (!mDelegate->isLocked()) {
+            painter->setBrush(Qt::white);
+            for (auto *grip : {mTopResizeGrip, mLeftResizeGrip, mRightResizeGrip,
+                               mBottomResizeGrip, mBottomRightResizeGrip}) {
+                if (!grip || !grip->isVisible()) continue;
+                QRectF mark(0, 0, 8 * unit, 8 * unit);
+                mark.moveCenter(grip->rect().center());
+                painter->drawRoundedRect(mark, 1.5 * unit, 1.5 * unit);
+            }
+            if (mDelegate->testUBFlags(GF_REVOLVABLE)) {
+                const auto anchor = mRotateButton->mapRectToParent(mRotateButton->boundingRect()).center();
+                painter->translate(anchor);
+                painter->scale(unit, unit);
+                painter->drawEllipse(QPointF(), 10, 10);
+                UBUiTheme::icon("rotate").paint(painter, QRect(-8,-8,16,16));
+            }
+        }
+        painter->restore();
+        return;
+    }
 
 
     QPainterPath path;

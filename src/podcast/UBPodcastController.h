@@ -50,6 +50,7 @@ class UBPodcastController : public QObject
     Q_OBJECT;
 
     private:
+        friend class UBRecordingControlsTest;
         UBPodcastController(QObject* pParent = 0);
         virtual ~UBPodcastController();
 
@@ -72,6 +73,8 @@ class UBPodcastController : public QObject
         void selectAudioInputDevice(const QString &deviceName);
         void selectAudioOutputDevice(const QString &deviceName);
         void selectCameraDevice(const QString &deviceName);
+        int cameraWidthPercent() const;
+        void setCameraWidthPercent(int percent);
 
         QList<QAction*> audioRecordingDevicesActions();
         QList<QAction*> videoSizeActions();
@@ -86,6 +89,7 @@ class UBPodcastController : public QObject
             ApplicationWindowCapture
         };
 
+        QString captureSourceLabel() const;
         void setDesktopCaptureMode(DesktopCaptureMode mode);
         bool prepareDesktopCapture();
 
@@ -163,6 +167,8 @@ class UBPodcastController : public QObject
         QList<QWidget *> cleanScreenControls() const;
 
         void positionRecordingPalette(bool desktopMode);
+        void scheduleOverlayUpdate();
+        bool needsRecordingControls() const;
 
         void positionCameraPreview();
 
@@ -175,6 +181,9 @@ class UBPodcastController : public QObject
         QPixmap grabDesktopCapture() const;
 
         void sendLatestPixmapToEncoder();
+        void boardPainted(const QRectF& region);
+        void queueBoardDamage(const QRectF& region);
+        bool refreshBoardCapture();
 
         QString saveRecordingAs(const QString& temporaryFilePath);
 
@@ -234,6 +243,10 @@ class UBPodcastController : public QObject
         RecordingState mRecordingState;
 
         bool mApplicationIsClosing;
+        bool mStarting = false;
+        bool mOverlayUpdatePending = false;
+        QPoint mBoardPaletteOffset;
+        bool mBoardPaletteMoved = false;
         bool mRestartRequested = false;
         bool mRestartConfirmationOpen = false;
 
@@ -262,6 +275,10 @@ class UBPodcastController : public QObject
 
         QString mPodcastRecordingPath;
         QString mSuggestedRecordingFilePath;
+
+        // Geometry that the pixels in mLatestCapture actually represent.
+        QTransform mCapturedViewportTransform;
+        QSize mCapturedViewportSize;
 
 };
 

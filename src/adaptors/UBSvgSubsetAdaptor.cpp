@@ -156,6 +156,8 @@ void UBSvgSubsetAdaptor::upgradeScene(std::shared_ptr<UBDocumentProxy> proxy, co
     {
         // migrate to 4.2.1 (or latter)
         std::shared_ptr<UBGraphicsScene> scene = loadScene(proxy, pageIndex);
+        if (!scene)
+            return;
         scene->setModified(true);
         persistScene(proxy, scene, pageIndex);
     }
@@ -224,16 +226,11 @@ void UBSvgSubsetAdaptor::setSceneUuid(std::shared_ptr<UBDocumentProxy> proxy, co
     newXmlContent.append(UBStringUtils::toCanonicalUuid(pUuid));
     newXmlContent.append(xmlContent.right(xmlContent.length() - quoteEndIndex));
 
-    if (file.open(QIODevice::WriteOnly | QIODevice::Truncate))
-    {
-        QTextStream textWriteStream(&file);
-        textWriteStream << newXmlContent;
-        file.close();
-    }
-    else
-    {
-        qWarning() << "Cannot open file" << fileName  << "to write UUID";
-    }
+    const auto bytes = newXmlContent.toUtf8();
+    QSaveFile replacement(fileName);
+    if (!replacement.open(QIODevice::WriteOnly) ||
+        replacement.write(bytes) != bytes.size() || !replacement.commit())
+        qWarning() << "Cannot update UUID in" << fileName << replacement.errorString();
 }
 
 QString UBSvgSubsetAdaptor::uniboardDocumentNamespaceUriFromVersion(int mFileVersion)
@@ -399,6 +396,12 @@ void UBSvgSubsetAdaptor::UBSvgSubsetReader::processElement()
     if (mXmlReader.isStartElement())
     {
         QString name = mXmlReader.name().toString();
+
+        if (!mScene && name != "svg")
+        {
+            mXmlReader.raiseError(QStringLiteral("Missing SVG root element"));
+            return;
+        }
 
         if (name == "svg")
         {
@@ -856,7 +859,8 @@ void UBSvgSubsetAdaptor::UBSvgSubsetReader::processElement()
             {
                 mScene->addItem(cache);
                 mScene->registerTool(cache);
-                UBApplication::boardController->notifyCache(true);
+                // Restoring a neighbour is not an activation. The properties
+                // palette follows activeSceneChanged once the page is shown.
             }
         }
         else if (name == "foreignObject")
@@ -872,21 +876,25 @@ void UBSvgSubsetAdaptor::UBSvgSubsetReader::processElement()
             if (href.contains(".pdf"))
             {
                 UBGraphicsPDFItem* pdfItem = pdfItemFromPDF();
+                if (!pdfItem || pdfItem->boundingRect().isEmpty())
+                    mScene->setProperty("unavailablePdfPage", true);
                 if (pdfItem)
                 {
                     qreal currentDpi = UBApplication::displayManager->logicalDpi(ScreenRole::Control);
                     // qDebug() << "currentDpi = " << currentDpi;
-                    qreal pdfScale = qreal(mProxy->pageDpi())/currentDpi;
+                    qreal pdfScale = currentDpi > 0 && mProxy->pageDpi() > 0
+                        ? qreal(mProxy->pageDpi()) / currentDpi : 1.0;
                     // qDebug() << "pdfScale " << pdfScale;
 
                     // If the PDF is in the background, it occupies the whole page; so we can simply
                     // use that information to calculate its scale.
-                    if (isBackground) {
+                    const QRectF pdfBounds = pdfItem->sceneBoundingRect();
+                    if (isBackground && !pdfBounds.isEmpty()) {
                         qreal pageWidth = mScene->nominalSize().width();
                         qreal pageHeight = mScene->nominalSize().height();
 
-                        qreal scaleX = pageWidth / pdfItem->sceneBoundingRect().width();
-                        qreal scaleY = pageHeight / pdfItem->sceneBoundingRect().height();
+                        qreal scaleX = pageWidth / pdfBounds.width();
+                        qreal scaleY = pageHeight / pdfBounds.height();
 
                         pdfScale = (scaleX+scaleY)/2.;
                     }
@@ -1039,9 +1047,15 @@ std::shared_ptr<UBGraphicsScene> UBSvgSubsetAdaptor::UBSvgSubsetReader::scene()
                 mScene->addItem(iterator.value());
             }
 
-            mScene->setModified(saveSceneAfterLoading);
-            mScene->enableUndoRedoStack();
-            qDebug() << "loadScene() : created scene and read file";
+            // Never expose or save a partially parsed page over its source.
+            if (mXmlReader.hasError())
+                mScene.reset();
+            else
+            {
+                mScene->setModified(saveSceneAfterLoading);
+                mScene->enableUndoRedoStack();
+                qDebug() << "loadScene() : created scene and read file";
+            }
         }
 
         mMustFinalize = false;
@@ -1188,10 +1202,18 @@ QGraphicsItem *UBSvgSubsetAdaptor::UBSvgSubsetReader::readElementFromGroup()
     return result;
 }
 
-void UBSvgSubsetAdaptor::persistScene(std::shared_ptr<UBDocumentProxy> proxy, std::shared_ptr<UBGraphicsScene> pScene, const int pageIndex)
+bool UBSvgSubsetAdaptor::persistScene(std::shared_ptr<UBDocumentProxy> proxy, std::shared_ptr<UBGraphicsScene> pScene, const int pageIndex)
 {
     UBSvgSubsetWriter writer(proxy, pScene, pageIndex);
-    writer.persistScene(proxy, pageIndex);
+    const bool saved = writer.persistScene(proxy, pageIndex);
+    if (!saved && qApp)
+    {
+        // A background save must not update the UI from the worker thread.
+        QTimer::singleShot(0, qApp, [pageIndex] {
+            UBApplication::showMessage(QStringLiteral("第 %1 页保存失败，请检查磁盘空间和写入权限。").arg(pageIndex + 1));
+        });
+    }
+    return saved;
 }
 
 
@@ -1579,16 +1601,14 @@ bool UBSvgSubsetAdaptor::UBSvgSubsetWriter::persistScene(std::shared_ptr<UBDocum
 
     mXmlWriter.writeEndDocument();
     QString fileName = mDocumentPath + UBFileSystemUtils::digitFileFormat("/page%1.svg", mPageIndex);
-    QFile file(fileName);
-
-    if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate))
+    // An interrupted write must leave the previous, readable page intact.
+    QSaveFile file(fileName);
+    if (mXmlWriter.hasError() || !file.open(QIODevice::WriteOnly) ||
+        file.write(buffer.data()) != buffer.size() || !file.commit())
     {
-        qCritical() << "cannot open " << fileName << " for writing. Error : " << file.errorString();
+        qCritical() << "Cannot commit page" << fileName << file.errorString();
         return false;
     }
-    file.write(buffer.data());
-    file.flush();
-    file.close();
 
     return true;
 }

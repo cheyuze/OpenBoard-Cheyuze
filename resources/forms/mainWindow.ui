@@ -1170,19 +1170,6 @@
     <enum>QAction::TextHeuristicRole</enum>
    </property>
   </action>
-  <action name="actionSleep">
-   <property name="icon">
-    <iconset resource="../OpenBoard.qrc">
-     <normaloff>:/images/extraPalette/blackout.png</normaloff>
-     <normalon>:/images/extraPalette/blackoutOn.png</normalon>:/images/extraPalette/blackout.png</iconset>
-   </property>
-   <property name="text">
-    <string>Sleep</string>
-   </property>
-   <property name="toolTip">
-    <string>Put Presentation to Sleep</string>
-   </property>
-  </action>
   <action name="actionVirtualKeyboard">
    <property name="checkable">
     <bool>true</bool>
@@ -1859,21 +1846,6 @@
    </property>
    <property name="text">
     <string>Check Update</string>
-   </property>
-  </action>
-  <action name="actionHideApplication">
-   <property name="icon">
-    <iconset resource="../OpenBoard.qrc">
-     <normaloff>:/images/toolbar/hide.png</normaloff>:/images/toolbar/hide.png</iconset>
-   </property>
-   <property name="text">
-    <string>Hide OpenBoard</string>
-   </property>
-   <property name="toolTip">
-    <string>Hide OpenBoard Application</string>
-   </property>
-   <property name="shortcut">
-    <string>Ctrl+H</string>
    </property>
   </action>
   <action name="actionPlay">

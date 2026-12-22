@@ -1,94 +1,215 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="zh-CN">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>OpenBoard 2.0.1 · 图片插入体验优化&amp;屏幕录制功能优化</title>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>OpenBoard 2.1.0 · 无边画布导航与录制优化</title>
     <style>
+        :root {
+            color-scheme: light;
+            --paper: #fff;
+            --ink: #202936;
+            --muted: #526174;
+            --rule: #dbe2eb;
+            --blue: #1d4ed8;
+            --focus: #2563eb;
+            --tint: #eaf1ff;
+            --cover: #154399;
+            --edge: 24px;
+            font: 100%/1.6 "Microsoft YaHei UI", "Microsoft YaHei", sans-serif;
+            color: var(--ink);
+            background: var(--paper);
+            scrollbar-color: #90a7c6 #f5f7fa;
+        }
         * { box-sizing: border-box; }
-        html, body { width: 100%; min-height: 100%; margin: 0; }
-        body { color: #22324a; background: #f3f6fb; font-family: "Microsoft YaHei UI", "Microsoft YaHei", sans-serif; padding: 22px; }
-        .hero { color: white; background: linear-gradient(135deg, #245b9e, #2f6bb5); border-radius: 17px; padding: 22px 25px; box-shadow: 0 12px 30px rgba(34, 96, 174, .22); }
-        .version { display: inline-block; margin-bottom: 9px; padding: 4px 10px; background: rgba(0,30,70,.25); border: 1px solid rgba(255,255,255,.28); border-radius: 20px; font-size: 12px; font-weight: 700; }
-        h1 { margin: 0 0 7px; font-size: 27px; }
-        .hero p { margin: 0; color: #edf5ff; font-size: 14px; line-height: 1.65; }
-        .section-title { margin: 18px 2px 10px; color: #174d91; font-size: 17px; font-weight: 700; }
-        .updates { display: grid; grid-template-columns: repeat(2, 1fr); gap: 11px; }
-        .item { min-height: 88px; background: white; border: 1px solid #dce6f2; border-radius: 12px; padding: 14px 15px 13px 48px; position: relative; box-shadow: 0 4px 12px rgba(46, 83, 124, .05); }
-        .icon { position: absolute; left: 14px; top: 14px; width: 25px; height: 25px; border-radius: 8px; color: white; background: #2b69bb; line-height: 25px; text-align: center; font-size: 14px; }
-        .icon svg { width: 17px; height: 17px; margin: 4px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
-        .item h2 { margin: 0 0 5px; color: #253b59; font-size: 15px; }
-        .item p { margin: 0; color: #526174; font-size: 13px; line-height: 1.65; }
-        .contact { display: flex; align-items: center; gap: 14px; margin-top: 16px; padding: 14px 17px; color: inherit; text-decoration: none; background: linear-gradient(135deg, #ffffff, #edf5ff); border: 1px solid #cfe0f5; border-radius: 14px; transition: transform .15s ease, box-shadow .15s ease; }
-        .contact:hover { transform: translateY(-1px); box-shadow: 0 8px 22px rgba(37, 103, 183, .16); }
-        .avatar { flex: 0 0 46px; width: 46px; height: 46px; color: white; background: linear-gradient(135deg, #245b9e, #2f6bb5); border-radius: 13px; text-align: center; line-height: 46px; font-size: 22px; font-weight: 700; }
-        .avatar svg { width: 25px; height: 25px; vertical-align: middle; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
-        .contact-main { flex: 1; }
-        .contact-name { display: block; color: #1d4f91; font-size: 16px; font-weight: 700; }
-        .contact-meta { display: block; margin-top: 3px; color: #526174; font-size: 12px; line-height: 1.6; }
-        .contact-action { color: #2569bd; background: #dfeeff; border-radius: 18px; padding: 7px 11px; font-size: 12px; font-weight: 700; }
-        footer { margin-top: 14px; padding-top: 11px; border-top: 1px solid #dce4ee; color: #526174; font-size: 12px; line-height: 1.65; text-align: center; }
-        a:focus-visible { outline: 3px solid #2563eb; outline-offset: 3px; }
-        .contact-main { min-width: 0; }
-        .contact-meta { overflow-wrap: anywhere; }
-        .notice { margin: 14px 2px 0; color: #526174; font-size: 12px; line-height: 1.7; }
-        @media (max-width: 610px) { .updates { grid-template-columns: 1fr; } .contact { flex-wrap: wrap; } h1 { font-size: 23px; } body { padding: 16px; } }
-        @media (prefers-reduced-motion: reduce) { .contact { transition: none; } .contact:hover { transform: none; } }
+        ::selection { color: #112956; background: #c4dcff; }
+        body, h1, h2, h3, p, dl, dd { margin: 0; }
+        body { font-size: .9375rem; }
+        h1, h2, h3 { line-height: 1.35; text-wrap: balance; }
+        h2 { font-size: 1.1875rem; }
+        h3 { font-size: 1rem; }
+        main { max-width: 56rem; margin: auto; }
+        header {
+            background: var(--cover);
+            color: var(--paper);
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 12px;
+            padding: 18px var(--edge) 20px;
+        }
+        .edition { display: flex; align-items: center; flex-wrap: wrap; gap: 2px 10px; }
+        .edition b { display: inline-flex; align-items: center; gap: 7px; font: 700 1.125rem/1.4 "Segoe UI", sans-serif; }
+        .edition span { font-size: .8125rem; color: #e1ecff; }
+        .version { font-variant-numeric: tabular-nums; }
+        h1 { font-size: 1.75rem; margin: 7px 0 6px; }
+        .intro { color: #edf4ff; text-wrap: pretty; }
+        .diagram { width: 26%; max-width: 12.75rem; flex: none; }
+        section, footer { margin: 0 var(--edge); }
+        .feedback { padding: 14px 0 18px; border-bottom: 1px solid var(--rule); }
+        .row, .actions { display: flex; flex-wrap: wrap; align-items: center; }
+        .row { justify-content: space-between; gap: 0 12px; }
+        .contact { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 0 12px; color: var(--muted); font-size: .875rem; }
+        .groups { display: grid; grid-template-columns: 55% 1fr; margin-top: 6px; }
+        .group + .group { border-inline-start: 1px solid var(--rule); padding-inline-start: var(--edge); }
+        .actions { gap: 8px; margin-top: 8px; }
+        a {
+            display: inline-flex;
+            justify-content: center;
+            align-items: center;
+            min-height: 44px;
+            gap: 7px;
+            color: var(--blue);
+            text-underline-offset: .23em;
+            text-decoration-thickness: 1px;
+            border-radius: 7px;
+            cursor: pointer;
+            transition: background-color .15s ease-out, color .15s ease-out;
+        }
+        a:hover { color: #143a9b; text-decoration-thickness: 2px; }
+        a:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+        a:active { background: #d8e7ff; }
+        a svg, dt svg { width: 1.2rem; height: 1.2rem; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+        .email { user-select: all; -webkit-user-drag: none; font-family: "Segoe UI", "Microsoft YaHei UI", sans-serif; font-size: .9375rem; }
+        .actions a { background: var(--tint); padding: 7px 14px; text-decoration: none; font-weight: 600; }
+        .actions a:hover, .actions a:focus-visible { background: #d9e8ff; }
+        .actions a:active { background: #c6dbff; }
+        #contact-error { margin-top: 12px; color: #a12b2c; font-size: .875rem; }
+        .tips { margin-top: 18px; }
+        dl { margin-top: 5px; }
+        dl > div {
+            display: grid;
+            grid-template-columns: 8rem 1fr;
+            gap: 12px;
+            align-items: start;
+            padding: 11px 0;
+        }
+        dl > div + div { border-top: 1px solid #e6ebf2; }
+        dt { display: flex; align-items: center; gap: 9px; font-weight: 700; }
+        dt svg { color: var(--blue); }
+        dd, footer { color: var(--muted); }
+        dd { text-wrap: balance; }
+        kbd { font: inherit; font-weight: 600; color: var(--ink); white-space: nowrap; }
+        footer { border-top: 1px solid var(--rule); padding: 6px 0 16px; font-size: .8125rem; }
+        footer p { margin: 4px 0; }
+        footer a { font-size: .9375rem; }
+        @media (max-width: 44rem) {
+            :root { --edge: 18px; }
+            .diagram { display: none; }
+            .actions a { padding-inline: 10px; }
+            .groups { grid-template-columns: 60% 1fr; }
+        }
+        @media (max-width: 36rem) {
+            :root { --edge: 16px; }
+            h1 { font-size: 1.375rem; }
+            .groups, dl > div { grid-template-columns: 1fr; }
+            .group + .group { border: 0; padding: 14px 0 0; }
+            dl > div { gap: 4px; }
+            .row { row-gap: 4px; }
+        }
+        @media (prefers-reduced-motion: reduce) {
+            a { transition: none; }
+        }
+        @media (forced-colors: active) {
+            a:focus-visible { outline-color: Highlight; }
+            .actions a { border: 1px solid LinkText; }
+        }
     </style>
 </head>
 <body>
-    <svg width="0" height="0" aria-hidden="true" style="position:absolute">
-        <defs>
-            <symbol id="layout" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 8h18M8 8v13"/></symbol>
-            <symbol id="image" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8" cy="8" r="2"/><path d="m3 18 6-6 4 4 4-7 4 6"/></symbol>
-            <symbol id="layers" viewBox="0 0 24 24"><path d="m12 3 10 5-10 5L2 8l10-5ZM2 12l10 5 10-5M2 16l10 5 10-5"/></symbol>
-            <symbol id="desktop" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M12 17v4M8 21h8"/></symbol>
-            <symbol id="workbench" viewBox="0 0 24 24"><path d="M13 3H3v18h18V11M15 3h6v6M21 3l-9 9M3 8h8M8 8v13"/></symbol>
-            <symbol id="notes" viewBox="0 0 24 24"><path d="M14 2H5v20h14V7l-5-5Zm0 0v5h5M8 12h8M8 16h6"/></symbol>
-        </defs>
-    </svg>
-    <section class="hero">
-        <span class="version">车厘子定制版 · 2.0.1</span>
-        <h1>图片插入体验优化&amp;屏幕录制功能优化</h1>
-        <p>插入图片后即刻显示；窗口录制支持点选与预览，直播讲题时也能直接在直播端书写。</p>
+<svg width="0" height="0" aria-hidden="true" style="position:absolute">
+    <defs>
+        <symbol id="chat" viewBox="0 0 24 24"><path d="M8 18H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-6l-5 4zM8 9h8M8 13h5"/></symbol>
+        <symbol id="form" viewBox="0 0 24 24"><path d="M15 5h4v16H5V5h4M9 3h6v4H9zM9 12h6M9 16h4"/></symbol>
+        <symbol id="mail" viewBox="0 0 24 24"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="m3 7 9 7 9-7"/></symbol>
+        <symbol id="external" viewBox="0 0 24 24"><path d="M14 4h6v6m0-6L10 14M9 5H4v15h15v-5"/></symbol>
+        <symbol id="map" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="2"/><rect x="6" y="8" width="9" height="7" rx="1"/></symbol>
+        <symbol id="zoom" viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6M7 10h6M10 7v6"/></symbol>
+        <symbol id="picture" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8" cy="8" r="1.5"/><path d="m3 18 6-6 4 4 4-7 4 6"/></symbol>
+        <symbol id="camera" viewBox="0 0 24 24"><rect x="2" y="5" width="14" height="14" rx="2"/><path d="m16 10 6-4v12l-6-4"/></symbol>
+        <symbol id="history" viewBox="0 0 24 24"><path d="M3 4v6h6M3.5 10a9 9 0 1 1 1 7M12 7v5l3 2"/></symbol>
+    </defs>
+</svg>
+<main>
+    <header>
+        <div>
+            <p class="edition">
+                <b><svg aria-hidden="true" width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M19 10v7H10l-5 4v-4H2V4h14"/><path stroke="#ffbd70" stroke-width="2.5" d="M14 12 21 2"/></svg>OpenBoard <strong class="version">2.1.0</strong></b>
+                <span>车厘子定制版</span>
+            </p>
+            <h1>无边画布导航与录制优化</h1>
+            <p class="intro">点击缩略图找到板书，全屏录制也能录入摄像头画面。</p>
+        </div>
+        <svg class="diagram" viewBox="0 0 200 124" aria-hidden="true" fill="none" stroke-linejoin="round">
+            <rect x="4" y="6" width="190" height="110" rx="8" fill="#f5f9ff"/>
+            <g stroke="#dbe5f6" stroke-width="1">
+                <path d="M24 6v110M44 6v110M64 6v110M84 6v110M104 6v110M124 6v110M144 6v110M164 6v110M184 6v110M4 26h190M4 46h190M4 66h190M4 86h190M4 106h190"/>
+            </g>
+            <path d="M23 92 82 28 161 92Z" stroke="#29466d" stroke-width="2.3"/>
+            <path d="M82 28v64" stroke="#415c82" stroke-width="1.6" stroke-dasharray="4 3"/>
+            <path d="M82 84h8v8" stroke="#415c82" stroke-width="1.6"/>
+            <path d="M45 92a22 22 0 0 0-7-16" stroke="#d36a18" stroke-width="2.5"/>
+            <rect x="15" y="18" width="96" height="83" rx="3" stroke="#2563eb" stroke-width="2.5" fill="#2563eb" fill-opacity=".1"/>
+            <path d="m103 79 8 26 5-9 10 10 5-5-10-10 10-4z" fill="#184ad0" stroke="#fff" stroke-width="2"/>
+        </svg>
+    </header>
+    <section class="feedback" aria-labelledby="feedback-title">
+        <div class="row">
+            <h2 id="feedback-title">需求反馈</h2>
+            <div class="contact">
+                <span>车禹泽 · W000210</span>
+                <a class="email" href="mailto:cheyuze@gmail.com" title="给车禹泽发邮件"><svg aria-hidden="true"><use href="#mail"/></svg>cheyuze@gmail.com</a>
+            </div>
+        </div>
+        <div class="groups">
+            <div class="group">
+                <h3>M 组织</h3>
+                <div class="actions">
+                    <a href="yach://yach.zhiyinlou.com/session/p2p?sessionid=285108440437788672" aria-label="M 组织：通过知音楼联系车禹泽"><svg aria-hidden="true"><use href="#chat"/></svg>知音楼联系</a>
+                    <a href="https://yach-doc-shimo.zhiyinlou.com/forms/L9kBM1E4D6spX5qK/fill" title="打开《中台教学培训需求调研》" aria-label="提交功能需求：《中台教学培训需求调研》"><svg aria-hidden="true"><use href="#form"/></svg>提交功能需求</a>
+                </div>
+            </div>
+            <div class="group">
+                <h3>好未来</h3>
+                <div class="actions">
+                    <a href="yach://yach.zhiyinlou.com/session/p2p?sessionid=864224662270378065" aria-label="好未来：通过知音楼联系车禹泽"><svg aria-hidden="true"><use href="#chat"/></svg>知音楼联系</a>
+                </div>
+            </div>
+        </div>
+        <p id="contact-error" role="status" hidden>未能打开链接。请检查默认应用，或复制邮箱地址联系车禹泽。</p>
     </section>
-
-    <a class="contact" href="yach://yach.zhiyinlou.com/session/p2p?sessionid=285108440437788672" title="通过知音楼联系车禹泽">
-        <span class="avatar">车</span>
-        <span class="contact-main">
-            <span class="contact-name">通过知音楼联系我</span>
-            <span class="contact-meta">车厘子定制版维护者 · W000210，欢迎反馈问题与优化建议</span>
-        </span>
-        <span class="contact-action">通过知音楼联系我 ›</span>
-    </a>
-
-    <a class="contact" href="https://yach-doc-shimo.zhiyinlou.com/forms/L9kBM1E4D6spX5qK/fill" title="在默认浏览器打开《中台教学培训需求调研》">
-        <span class="avatar" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M8 4H5v17h14V4h-3M9 2h6v4H9zM8 11h8M8 15h6"/></svg></span>
-        <span class="contact-main">
-            <span class="contact-name">《中台教学培训需求调研》</span>
-            <span class="contact-meta">提交功能需求、使用问题与优化建议</span>
-        </span>
-        <span class="contact-action">填写需求反馈 ›</span>
-    </a>
-
-    <h2 class="section-title">本版主要更新</h2>
-    <section class="updates" aria-label="2.0.1 更新内容">
-        <article class="item"><span class="icon" aria-hidden="true"><svg><use href="#image"/></svg></span><h2>图片插入即刻显示</h2><p>粘贴、导入图片或清屏后立即刷新，无边白布平移后也不需要滚动。剪贴板优先使用已有图片。</p></article>
-        <article class="item"><span class="icon" aria-hidden="true"><svg><use href="#desktop"/></svg></span><h2>窗口点选与预览</h2><p>鼠标悬停高亮并单击选窗，录前先看预览。从列表选择和取消也可以直接点击。</p></article>
-        <article class="item"><span class="icon" aria-hidden="true"><svg><use href="#layout"/></svg></span><h2>高缩放和选区手写</h2><p>修复窗口画面只出现在左上角的问题。选区支持手写笔拖选，框选后可继续批注。</p></article>
-        <article class="item"><span class="icon" aria-hidden="true"><svg><use href="#layers"/></svg></span><h2>直播端手写直通</h2><p>录制条打开「仅录制」后可在直播软件上直接书写；关闭后恢复 OpenBoard 批注。</p></article>
-        <article class="item"><span class="icon" aria-hidden="true"><svg><use href="#workbench"/></svg></span><h2>一键返回白板</h2><p>在未录制时，可从桌面录制条回到原白板和页面，不必先恢复左侧工具条。</p></article>
-        <article class="item"><span class="icon" aria-hidden="true"><svg><use href="#notes"/></svg></span><h2>关闭即保存退出</h2><p>右上角 × 保存白板后退出，托盘入口仍保留；录制、暂停和保存视频时不会误退出。</p></article>
+    <section class="tips" aria-labelledby="tips-title">
+        <h2 id="tips-title">更新与使用技巧</h2>
+        <dl>
+            <div>
+                <dt><svg aria-hidden="true"><use href="#map"/></svg>画布导航</dt>
+                <dd>点击右下角的缩略图跳转，拖动蓝框平移。点「查看全部」显示整页板书，点减号收起导航。</dd>
+            </div>
+            <div>
+                <dt><svg aria-hidden="true"><use href="#camera"/></svg>摄像头录制</dt>
+                <dd>全屏录制桌面时，打开「录入摄像头画面」，拖动预览框边角调整大小。修复连续录制时录制条偶尔消失的问题。</dd>
+            </div>
+            <div>
+                <dt><svg aria-hidden="true"><use href="#zoom"/></svg>缩放画布</dt>
+                <dd>按住 <kbd>Ctrl</kbd> 滚动滚轮缩放。将鼠标移到右下角查看比例，双击百分比恢复到 100%。</dd>
+            </div>
+            <div>
+                <dt><svg aria-hidden="true"><use href="#picture"/></svg>粘贴图片</dt>
+                <dd>拖动图片顶部移动，用方向键微调，拖动四角缩放。落笔确认位置，按 <kbd>Esc</kbd> 取消粘贴。</dd>
+            </div>
+            <div>
+                <dt><svg aria-hidden="true"><use href="#history"/></svg>历史白板</dt>
+                <dd>恢复历史白板时，如果首页缺失，会尝试打开后面可读取的页面。修复切换页面和退出时可能发生的闪退。</dd>
+            </div>
+        </dl>
     </section>
-
-    <a class="contact" href="https://xiwang.cheyuze.top" title="在默认浏览器打开教学培训工作台">
-        <span class="contact-main"><span class="contact-name">教学培训工作台</span><span class="contact-meta">常用教学工具与培训资源 · xiwang.cheyuze.top</span></span>
-        <span class="contact-action">打开工作台 ›</span>
-    </a>
-    <p class="notice">每个新版本首次启动展示本页一次，随后尊重“下次显示”设置。需求反馈表与工作台在默认浏览器打开；百度网盘由维护者手动同步，请核对版本。已通过合成录制、暂停继续、MP4 保存和长时编码回归，重要授课前请用实际设备短片试录。</p>
-
     <footer>
-        本软件为基于 OpenBoard 开源项目的非官方定制版本；OpenBoard 原版权及 GNU GPL v3 开源许可证声明继续保留。
+        <div class="row">
+            <a href="https://xiwang.cheyuze.top">教学培训工作台<svg aria-hidden="true"><use href="#external"/></svg></a>
+            <span>新版首次启动会显示本页，之后按「下次显示」设置执行。</span>
+        </div>
+        <p>本软件为 OpenBoard 非官方定制版，保留原版权和 GNU GPL v3 许可声明。</p>
     </footer>
+</main>
 </body>
 </html>

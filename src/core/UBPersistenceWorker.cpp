@@ -57,6 +57,7 @@ void UBPersistenceWorker::saveMetadata(std::shared_ptr<UBDocumentProxy> proxy)
 void UBPersistenceWorker::applicationWillClose()
 {
     qDebug() << "application Will close signal received";
+    QMutexLocker locker(&mMutex);
     mReceivedApplicationClosing = true;
     mSemaphore.release();
 }
@@ -64,11 +65,18 @@ void UBPersistenceWorker::applicationWillClose()
 void UBPersistenceWorker::process()
 {
     qDebug() << "process starts";
-    mSemaphore.acquire();
-    do{
+    for (;;) {
+        mSemaphore.acquire();
         PersistenceInformation info;
         {
             QMutexLocker locker(&mMutex);
+            // The shutdown wake-up is not a save. Drain accepted snapshots
+            // before quitting, including when no save was ever submitted.
+            if (saves.isEmpty()) {
+                if (mReceivedApplicationClosing)
+                    break;
+                continue;
+            }
             info = saves.takeFirst();
         }
         if(info.action == WriteScene){
@@ -79,8 +87,7 @@ void UBPersistenceWorker::process()
             UBMetadataDcSubsetAdaptor::persist(info.proxy);
             emit metadataPersisted(info.proxy);
         }
-        mSemaphore.acquire();
-    }while(!mReceivedApplicationClosing);
+    }
     qDebug() << "process will stop";
     emit finished();
 }

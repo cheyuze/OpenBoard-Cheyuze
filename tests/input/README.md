@@ -146,6 +146,22 @@ sequence. Only widget/layer/delegate metadata are inert adapters. A separate
 full-client fixture verifies actual Ctrl+Z/Ctrl+Y and synthetic tablet events in
 an isolated document profile. This suite does not record audio or video.
 
+## Measuring tools on startup (full client)
+
+With the same x64 build prerequisites and a fresh build, run from the source root:
+
+```powershell
+& .\tests\input\build-paste-position.ps1 -ClientMakefile .\Makefile.Release -RuntimeDirectory .\build\win32\release\product -BuildDir .\tests\input\build\measurement-restore -TestName measurement-restore -TestSource measurement_restore_native.cpp -CaseEnvironmentVariable OPENBOARD_RESTORE_TOOL -CaseList 'quick,protractor,ruler,triangle,all,multiple,blank'
+```
+
+Use the generated release makefile and its corresponding runtime directory.
+Each nonempty case starts an isolated client to save a board, then reopens
+it twice in separate processes. This catches restoration before the first
+scene is active, which a same-process page reload cannot simulate. The
+`quick` case relies on normal quit to save a protractor, while `blank`
+checks that an unused startup document is still discarded. The `multiple`
+case explicitly navigates to page two when startup selects the first page.
+
 ## Pointer-anchored image paste (full client)
 
 `paste_position_native.cpp` links the actual built client objects, replacing
@@ -367,9 +383,77 @@ unit adapter leaves this full hit-test to the complete-client suite.
 
 `release_hints_native.cpp` checks the actual rebuilt client version, the
 upgrade-only forced display with recurring hints disabled, persisted seen
-version, exact title/version/feedback URL and preserved Yach card. Generate
-`tests/input/build/release200-hints/release_hints_native.moc` with the matching
-Qt `moc` before selecting this fixture in the full-client runner. Its QObject
-receiver intercepts HTTPS/Yach desktop-service requests, so no browser or
-external form is opened. The custom-protocol card is clicked through real
-renderer input, because a script-only click lacks Chromium's user gesture.
+version, and the 2.1.0 title and links. Select `-TestSource release_hints_native.cpp
+-TestName release-hints` in the full-client runner with the matching runtime
+and rebuilt client objects. The runner generates the Qt receiver in the build
+directory. It intercepts HTTPS, both organizations' Yach sessions and mailto
+without opening external apps. Real renderer input checks Tab focus and mouse
+activation, since a script-only click lacks Chromium's user gesture. Set
+`OPENBOARD_CAPTURE_LAYOUTS=1` to capture additional reading widths.
+
+### Image repaint and Windows tray regression
+
+`image_refresh_native.cpp` uses the complete client with an isolated offscreen
+clipboard. It reads the existing QBackingStore pixels before any screenshot,
+render, event pumping or scrolling, suppressing implicit scene-change delivery
+to model delayed damage. It covers borderless/16:9/4:3, three zooms, distant
+pan, a second visible view, immediate paste/clear, undo/redo, mixed image plus
+HTML/URL clipboard data and idle repaint behavior. Run at QT_SCALE_FACTOR=1
+and 1.5; no system-wide scaling setting changes. The old 2.0.0 objects fail
+the immediate-paste assertion; the repaired build passes 113 checks per scale.
+
+`system_tray_native.cpp` uses `-Platform windows` in the same runner, a fresh
+isolated profile and no clipboard or recording. It checks icon/menu creation,
+synthetic activation dispatch, actual Windows close-to-tray/reopen, minimized
+and maximized/history preservation, modal protection, recording-state guards
+and the existing save/exit path. Recording states are simulated; no media is
+captured and no physical notification-area mouse double-click is driven.
+The native close route is explicitly skipped if the system tray is unavailable.
+Qt menu captures are not screenshots of the Windows notification area.
+
+Workspace scripts and logs: `diagnostics/openboard-image-tray-20261121/`.
+The final Windows build is separate from published installers and installed
+applications. These regressions do not certify every driver, physical tablet,
+Explorer restart, Windows session shutdown or long recording sequence.
+
+### Natural tray-exit regression (supersedes flag-only exit checks)
+
+The first tray fixture ended with `std::_Exit(0)` after checking `isClosing`
+and the icon state. That did not prove the event loop had stopped: an ignored
+main-window close could veto `QApplication::quit()` while those checks passed.
+The lifecycle fixture now requires `exec()` to return normally and runs the
+usual application cleanup. A timeout or nonzero return fails the parent runner.
+
+`tray_exit_native.cpp` separately exercises visible, hidden, minimized and
+history windows, a popup menu, a nested menu loop and the application Quit action.
+It adds unsaved synthetic text and verifies that text is on disk after natural
+exit. The old tray build reproduces the veto with `isClosing=1, visible=1`;
+the fixed close handler accepts final shutdown without re-entering persistence.
+No successful case uses forced process termination. Scripts/logs are under
+`diagnostics/openboard-tray-exit-20261121/`; all profiles remain isolated.
+
+### Teaching workflow, transient zoom and per-page undo
+
+Use `build-paste-position.ps1` with the same client makefile and runtime as
+the paste fixtures, `-Platform offscreen -TestSource paste_audit_native.cpp
+-TestName paste-audit -CaseEnvironmentVariable OPENBOARD_AUDIT_CASE`. Set
+`OPENBOARD_AUDIT_DIR` to an empty evidence directory, add the runtime and
+Qt plugin roots to the process-local QT_PLUGIN_PATH, then pass
+`-CaseList 'keys,zoom,history,lesson,sources,actions,stress,quick,video,broad,close'`.
+Run from the project root so Qt can find `tests/input/offscreen-board.json`.
+The runner generates one disposable profile per case. Do not point it at
+an installed user configuration. The workspace shorthand is
+`diagnostics/openboard-lesson-20261222/native.cmd test paste_audit 1.5 zoom+lesson`.
+
+- `zoom`: timeouts after pointer movement and Ctrl+wheel, hover retention,
+  single vs double click, the former slider's absence, narrow-window layout,
+  fit-to-content and restoration after resizing while zoomed and panned.
+- `keys,history,lesson,stress,close`: button and keyboard undo/redo, adjusted
+  paste positions, page identity across reorder/delete, document isolation,
+  odd-size resize drift, history eviction, and normal Quit / application cleanup.
+- `actions,sources`: stable action locations, current vs all-page clearing,
+  confirmation/cancellation, date formats, palette layout and silent pause/stop.
+  Audio modes other than silent are only inspected before recording.
+- `quick,video,broad`: teacher-only placement handles, synthetic handwriting,
+  decoded video frames and review images. `recording_viewport_native.cpp`
+  also validates an odd-sized window and restoration during MP4 recording.

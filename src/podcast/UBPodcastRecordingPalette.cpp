@@ -68,6 +68,7 @@ namespace
 UBPodcastRecordingPalette::UBPodcastRecordingPalette(QWidget *parent)
      : UBActionPalette(Qt::Horizontal, parent)
      , mTimerLabel(nullptr)
+     , mSourceLabel(nullptr)
      , mLevelMeter(nullptr)
      , mCameraAction(nullptr)
      , mRestartAction(nullptr)
@@ -78,6 +79,7 @@ UBPodcastRecordingPalette::UBPodcastRecordingPalette(QWidget *parent)
      , mCameraMenu(nullptr)
 {
     setAttribute(Qt::WA_TranslucentBackground);
+    setAttribute(Qt::WA_ShowWithoutActivating);
     setAttribute(Qt::WA_NoMousePropagation, true);
     setWindowFlag(Qt::WindowStaysOnTopHint, true);
     setWindowTitle(QStringLiteral("录制控制"));
@@ -112,7 +114,13 @@ UBPodcastRecordingPalette::UBPodcastRecordingPalette(QWidget *parent)
     connect(mRestartAction, &QAction::triggered, this, &UBPodcastRecordingPalette::restartRequested);
     addAction(mRestartAction);
 
-    mTimerLabel = new QLabel(this);
+    auto *status = new QWidget(this);
+    status->setFixedSize(126, 40);
+    auto *statusLayout = new QVBoxLayout(status);
+    statusLayout->setContentsMargins(0, 0, 0, 0);
+    statusLayout->setSpacing(0);
+    mTimerLabel = new QLabel(status);
+    mTimerLabel->setObjectName(QStringLiteral("recordingElapsed"));
     mTimerLabel->setAlignment(Qt::AlignCenter);
     mTimerLabel->setMinimumWidth(56);
     mTimerLabel->setStyleSheet(QStringLiteral(
@@ -121,7 +129,16 @@ UBPodcastRecordingPalette::UBPodcastRecordingPalette(QWidget *parent)
         "padding: 0 4px; }"));
     recordingProgressChanged(0);
 
-    layout()->addWidget(mTimerLabel);
+    statusLayout->addWidget(mTimerLabel);
+    mSourceLabel = new QLabel(status);
+    mSourceLabel->setObjectName(QStringLiteral("recordingSource"));
+    mSourceLabel->setAlignment(Qt::AlignCenter);
+    mSourceLabel->setStyleSheet(QStringLiteral(
+        "QLabel { color: #475b73; font-size: 12px; background: transparent; border: none; padding: 0; }"
+        "QLabel[paused=true] { color: #9a510a; font-weight: 600; }"));
+    statusLayout->addWidget(mSourceLabel);
+    layout()->addWidget(status);
+    refreshSource();
 
     mLevelMeter = new UBVuMeter(this);
     mLevelMeter->setFixedSize(5, 26);
@@ -130,6 +147,7 @@ UBPodcastRecordingPalette::UBPodcastRecordingPalette(QWidget *parent)
 
     mCameraAction = new QAction(recordingDeviceIcon(RecordingDeviceIcon::Camera),
             QStringLiteral("摄像头"), this);
+    mCameraAction->setObjectName(QStringLiteral("recordingCameraToggle"));
     mCameraAction->setCheckable(true);
     mCameraAction->setToolTip(QStringLiteral("开启摄像头"));
     connect(mCameraAction, &QAction::toggled,
@@ -279,6 +297,17 @@ UBPodcastRecordingPalette::UBPodcastRecordingPalette(QWidget *parent)
             menu->addMenu(mSpeakerMenu);
             menu->addSeparator();
             menu->addMenu(mCameraMenu);
+            connect(menu, &QMenu::aboutToShow, this, [this, qualityMenu, controller] {
+                const bool idle = controller->recordingState() == UBPodcastController::Stopped;
+                // Camera framing can be changed live. Keep encoder and sound
+                // settings immutable until the current file is finished.
+                qualityMenu->setEnabled(idle);
+                mAudioSourceMenu->setEnabled(idle);
+                mMicrophoneMenu->setEnabled(idle);
+#ifdef Q_OS_WIN
+                mSpeakerMenu->setEnabled(idle);
+#endif
+            });
             tb->setMenu(menu);
         }
     }
@@ -294,17 +323,55 @@ UBPodcastRecordingPalette::~UBPodcastRecordingPalette()
 }
 
 
+void UBPodcastRecordingPalette::refreshSource()
+{
+    const auto *controller = UBPodcastController::instance();
+    const auto state = controller->recordingState();
+    const QString microphone = controller->selectedAudioInputDevice();
+    const QString speaker = controller->selectedAudioOutputDevice();
+    QStringList sources, details;
+    if (microphone != QStringLiteral("None")) {
+        sources << QStringLiteral("麦克风");
+        details << QStringLiteral("麦克风：%1").arg(microphone == QStringLiteral("Default")
+                ? QStringLiteral("系统默认") : microphone);
+    }
+    if (speaker != QStringLiteral("None")) {
+        sources << QStringLiteral("电脑");
+        details << QStringLiteral("电脑声音：%1").arg(speaker == QStringLiteral("Default")
+                ? QStringLiteral("系统默认") : speaker);
+    }
+    if (sources.isEmpty())
+        sources << QStringLiteral("无声");
+    const QString source = controller->captureSourceLabel() + QStringLiteral(" · ")
+            + sources.join(QStringLiteral("＋"));
+    details.prepend(source);
+    if (mCameraAction)
+        setCameraChecked(mCameraAction->isChecked());
+    mTimerLabel->parentWidget()->setToolTip(details.join(QLatin1Char('\n')).toHtmlEscaped());
+    mSourceLabel->setVisible(state != UBPodcastController::Recording);
+    mSourceLabel->setProperty("paused", state == UBPodcastController::Paused);
+    mSourceLabel->style()->unpolish(mSourceLabel);
+    mSourceLabel->style()->polish(mSourceLabel);
+    mSourceLabel->setText(state == UBPodcastController::Paused ? QStringLiteral("已暂停")
+            : state == UBPodcastController::Stopping ? QStringLiteral("正在保存") : source);
+}
+
 void UBPodcastRecordingPalette::recordingStateChanged(UBPodcastController::RecordingState state)
 {
+    refreshSource();
     QAction *recordAction = UBApplication::mainWindow->actionPodcastRecord;
     QAction *pauseAction = UBApplication::mainWindow->actionPodcastPause;
-    // Present controller state without feeding QAction::toggled back into
-    // pauseToggled(). Programmatic pause (hotkeys/restart) must stay paused.
-    const QSignalBlocker recordBlocker(recordAction);
-    const QSignalBlocker pauseBlocker(pauseAction);
+    // Playback actions listen to triggered(), not toggled(): let Qt propagate
+    // programmatic state changes to every associated button.
     mRestartAction->setEnabled(state == UBPodcastController::Recording
             || state == UBPodcastController::Paused);
     const bool idle = state == UBPodcastController::Stopped;
+    if (idle) {
+        recordingProgressChanged(0);
+        audioLevelChanged(0);
+    }
+    mCameraAction->setEnabled(state != UBPodcastController::Stopping);
+    UBApplication::mainWindow->actionPodcastConfig->setEnabled(state != UBPodcastController::Stopping);
     const QString unavailableHint = state == UBPodcastController::Stopping
             ? QStringLiteral("请等待视频处理和保存结束")
             : QStringLiteral("请先结束录制");
@@ -334,9 +401,6 @@ void UBPodcastRecordingPalette::recordingStateChanged(UBPodcastController::Recor
         pauseAction->setText(QStringLiteral("暂停"));
         pauseAction->setToolTip(QStringLiteral("暂停"));
 
-        //UBApplication::mainWindow->actionPodcastMic->setEnabled(false);
-
-        UBApplication::mainWindow->actionPodcastConfig->setEnabled(false);
     }
     else if (state == UBPodcastController::Stopped)
     {
@@ -352,8 +416,6 @@ void UBPodcastRecordingPalette::recordingStateChanged(UBPodcastController::Recor
         pauseAction->setText(QStringLiteral("暂停"));
         pauseAction->setToolTip(QStringLiteral("暂停"));
 
-        //UBApplication::mainWindow->actionPodcastMic->setEnabled(true);
-        UBApplication::mainWindow->actionPodcastConfig->setEnabled(true);
     }
     else if (state == UBPodcastController::Paused)
     {
@@ -369,20 +431,21 @@ void UBPodcastRecordingPalette::recordingStateChanged(UBPodcastController::Recor
         pauseAction->setText(QStringLiteral("继续"));
         pauseAction->setToolTip(QStringLiteral("继续录制"));
 
-        //UBApplication::mainWindow->actionPodcastMic->setEnabled(false);
-        UBApplication::mainWindow->actionPodcastConfig->setEnabled(false);
     }
     else
     {
         recordAction->setIcon(UBUiTheme::icon(QStringLiteral("stop")));
-        recordAction->setText(QStringLiteral("停止"));
-        recordAction->setToolTip(QStringLiteral("停止"));
+        recordAction->setText(QStringLiteral("正在保存"));
+        recordAction->setToolTip(unavailableHint);
         recordAction->setEnabled(false);
         pauseAction->setEnabled(false);
-        UBApplication::mainWindow->actionPodcastConfig->setEnabled(false);
     }
 
-    ensureSystemTopMost();
+    getButtonFromAction(recordAction)->setAccessibleName(recordAction->text());
+    getButtonFromAction(pauseAction)->setAccessibleName(pauseAction->text());
+    // Native Save As can suspend Qt paint delivery during its modal loop.
+    if (state == UBPodcastController::Stopping && isVisible())
+        repaint();
 }
 
 void UBPodcastRecordingPalette::recordingProgressChanged(qint64 ms)
@@ -478,11 +541,13 @@ void UBPodcastRecordingPalette::setCameraChecked(bool checked)
         QSignalBlocker blocker(mCameraEnabledAction);
         mCameraEnabledAction->setChecked(checked);
     }
-    if (mCameraAction)
-    {
-        mCameraAction->setToolTip(checked
-                ? QStringLiteral("关闭摄像头")
-                : QStringLiteral("开启摄像头"));
+    const QString label = checked ? QStringLiteral("关闭摄像头") : QStringLiteral("开启摄像头");
+    const QString hint = checked ? QStringLiteral("摄像头画面会录入视频。拖动边角可调整大小。")
+                                 : QStringLiteral("开启后，摄像头画面会录入视频。");
+    mCameraAction->setToolTip(label + QLatin1Char('\n') + hint);
+    if (auto *button = getButtonFromAction(mCameraAction)) {
+        button->setAccessibleName(label);
+        button->setAccessibleDescription(hint);
     }
 }
 
@@ -546,17 +611,30 @@ void UBPodcastRecordingPalette::populateCameraMenu()
     mCameraMenu->clear();
     UBPodcastController *controller = UBPodcastController::instance();
 
-    mCameraEnabledAction = mCameraMenu->addAction(QStringLiteral("启用摄像头"));
+    mCameraEnabledAction = mCameraMenu->addAction(QStringLiteral("录入摄像头画面"));
     mCameraEnabledAction->setCheckable(true);
     mCameraEnabledAction->setChecked(mCameraAction->isChecked());
-    connect(mCameraEnabledAction, &QAction::toggled, this, [this](bool enabled) {
-        if (mCameraAction->isChecked() != enabled)
-        {
-            QSignalBlocker blocker(mCameraAction);
-            mCameraAction->setChecked(enabled);
-        }
-        emit cameraToggled(enabled);
-    });
+    connect(mCameraEnabledAction, &QAction::triggered, mCameraAction, &QAction::setChecked);
+
+    const int current = controller->cameraWidthPercent();
+    mCameraMenu->addSeparator();
+    const auto addSize = [this, controller, current](const QString &name, int percent) {
+        auto *action = mCameraMenu->addAction(QStringLiteral("%1（%2%）").arg(name).arg(percent));
+        action->setObjectName(QStringLiteral("cameraWidth%1").arg(percent));
+        action->setCheckable(true);
+        action->setChecked(percent == current);
+        action->setToolTip(QStringLiteral("按录制区域宽度等比缩放，也可拖动预览边角微调"));
+        connect(action, &QAction::triggered, controller, [controller, percent] {
+            controller->setCameraWidthPercent(percent);
+        });
+    };
+    addSize(QStringLiteral("小窗"), 16);
+    addSize(QStringLiteral("适中"), 24);
+    addSize(QStringLiteral("大窗"), 36);
+    if (current != 16 && current != 24 && current != 36)
+        addSize(QStringLiteral("自定义"), current);
+    if (controller->recordingState() != UBPodcastController::Stopped)
+        return;
 
     mCameraMenu->addSeparator();
     const QString selected = controller->selectedCameraDevice();
@@ -589,6 +667,7 @@ void UBPodcastRecordingPalette::moveEvent(QMoveEvent *event)
 
 void UBPodcastRecordingPalette::showEvent(QShowEvent *event)
 {
+    refreshSource();
     UBActionPalette::showEvent(event);
     ensureSystemTopMost();
     emit visibilityChanged(true);
@@ -616,6 +695,15 @@ void UBPodcastRecordingPalette::setNativeOwner(QWidget *owner)
 #endif
 }
 
+void UBPodcastRecordingPalette::reveal()
+{
+    if (isMinimized())
+        showNormal();
+    else if (!isVisible())
+        show();
+    ensureSystemTopMost();
+}
+
 void UBPodcastRecordingPalette::ensureSystemTopMost()
 {
     if (!isWindow())
@@ -629,7 +717,7 @@ void UBPodcastRecordingPalette::ensureSystemTopMost()
     {
         SetWindowPos(reinterpret_cast<HWND>(winId()), HWND_TOPMOST,
                 0, 0, 0, 0,
-                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | (isVisible() ? SWP_SHOWWINDOW : 0));
     }
 #endif
 }

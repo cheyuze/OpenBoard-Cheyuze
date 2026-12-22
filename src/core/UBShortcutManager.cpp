@@ -125,7 +125,6 @@ void UBShortcutManager::addMainActions(UBMainWindow *mainWindow)
                    mainWindow->actionDesktop,
                    mainWindow->actionLibrary,
                    mainWindow->actionVirtualKeyboard,
-                   mainWindow->actionHideApplication,
                    mainWindow->actionCut,
                    mainWindow->actionCopy,
                    mainWindow->actionPaste,

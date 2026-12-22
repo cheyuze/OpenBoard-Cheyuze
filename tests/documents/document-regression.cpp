@@ -68,6 +68,18 @@ private slots:
         UBFileSystemUtils::forceDependencyFailure = false;
         UBSvgSubsetAdaptor::afterUuid = {};
     }
+    void importedPageEnablesHandwritingUndo()
+    {
+        QTemporaryDir temp;
+        QVERIFY(temp.isValid());
+        auto proxy = makeDocument(temp.path()+"/document", {"first"});
+        auto doc = UBDocument::getDocument(proxy);
+        auto scene = std::make_shared<UBGraphicsScene>();
+        doc->appendImportedPage(scene);
+        QCOMPARE(proxy->pageCount(), 2);
+        QCOMPARE(doc->pageName(0), QString("first"));
+        QVERIFY(scene->undoEnabled);
+    }
     void productionMethodIsExact()
     {
         const QString sourceRoot=qEnvironmentVariable("DOCUMENT_TEST_SOURCE");

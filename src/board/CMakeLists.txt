@@ -1,6 +1,8 @@
 target_sources(${PROJECT_NAME} PRIVATE
     UBBoardController.cpp
     UBBoardController.h
+    UBBoardOverview.cpp
+    UBBoardOverview.h
     UBBoardPaletteManager.cpp
     UBBoardPaletteManager.h
     UBBoardView.cpp

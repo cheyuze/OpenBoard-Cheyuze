@@ -103,6 +103,7 @@ private slots:
         int mPressProgres;
         bool mShowProgressIndicator;
         Qt::WindowFrameSection mButtonAlignmentSection;
+        QString mLibraryGlyph;
 
     signals:
         void clicked (bool checked = false);

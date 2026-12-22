@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+    <head>
+        <title>选择题</title>
+        <meta http-equiv="Content-Type" content="text/html; charset=UTF-8">
+        <link rel="stylesheet" type="text/css" href="../../css/basic.css"/>
+        <script type="text/javascript" src="../../scripts/jquery-1.6.2.min.js"></script>
+        <script type="text/javascript" src="../en/scripts/selQuestionApp.js"></script>
+        <script type="text/javascript">
+
+            Object.assign(sankoreLang, {
+                edit: "编辑", display: "作答", question: "问题", q: "题", a: "选项",
+                example_question: "等腰三角形的顶角为 40°，它的一个底角是多少度？",
+                sampleAnswers: ["40°", "70°", "80°"],
+                add_new_question: " 新增题目", options: "题型设置", close: "关闭",
+                delete_question: "删除题目", delete_answer: "删除选项", right_answer: "正确答案",
+                template_question: "输入题目", template_answer: "输入选项", add_answer: "添加选项",
+                select_text: "请选择", options_desc: "选择作答方式。",
+                radio_desc: "单选：从所有选项中选出一个正确答案。",
+                checkbox_desc: "多选：选出所有正确答案。",
+                select_desc: "下拉选择：从下拉菜单中选择一项。",
+                wgt_name: "选择题", reload: "重置", slate: "黑板", pad: "白板", none: "无背景", theme: "主题",
+                help: "帮助",
+                help_content: "<h2>选择题</h2><p>点击「编辑」修改题目和选项，在左侧勾选正确答案。可在「题型设置」中选择单选、多选或下拉选择。</p><p>点击「作答」返回课堂练习。「重置」清除作答结果，保留题目。</p>"
+            });
+            $(document).ready(function(){
+                init();
+            });
+
+        </script>
+    </head>
+    <body>
+        <table class="body_table" cellpadding=0 cellspacing=0>
+            <tr style="height: 54px;">
+                <td class="b_top_left">&nbsp;</td>
+                <td class="b_top_center">
+                    <div id="wgt_name"></div>
+                    <div id="wgt_help"></div>
+                    <div id="wgt_reload"></div>
+                    <div id="wgt_display" class="selected"></div>
+                    <div id="wgt_edit"></div>
+                </td>
+                <td class="b_top_right">&nbsp;</td>
+            </tr>
+
+            <tr>
+                <td class="b_center_left">&nbsp;</td>
+                <td>
+                    <div id="help"></div>
+                    <div id="data">
+                        <div id="parameters">
+                            <div class="inline">
+                                <label>
+                                    <select id="style_select">
+                                        <option value="1"></option>
+                                        <option value="2"></option>
+                                        <option value="3"></option>
+                                    </select>
+                                </label>
+                            </div>
+                        </div>
+                    </div>
+                </td>
+                <td class="b_center_right">&nbsp;</td>
+            </tr>
+
+            <tr style="height: 54px;">
+                <td class="b_bottom_left">&nbsp;</td>
+                <td class="b_bottom_center">&nbsp;</td>
+                <td class="b_bottom_right">&nbsp;</td>
+            </tr>
+        </table>
+    </body>
+</html>

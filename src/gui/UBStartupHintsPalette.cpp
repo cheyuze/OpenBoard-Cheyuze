@@ -57,15 +57,17 @@ public:
 protected:
     bool acceptNavigationRequest(const QUrl &url, NavigationType type, bool isMainFrame) override
     {
-        if (url.scheme().compare(QStringLiteral("yach"), Qt::CaseInsensitive) == 0)
+        // Keep the release notes in place. Only deliberate link activations
+        // may launch an external browser, Yach session or email composer.
+        const QString scheme = url.scheme();
+        if (scheme == QStringLiteral("yach") || scheme == QStringLiteral("https")
+                || scheme == QStringLiteral("mailto"))
         {
-            QDesktopServices::openUrl(url);
-            return false;
-        }
-
-        if (type == NavigationTypeLinkClicked && url.scheme() == QStringLiteral("https"))
-        {
-            QDesktopServices::openUrl(url);
+            if (isMainFrame && type == NavigationTypeLinkClicked && !QDesktopServices::openUrl(url))
+            {
+                runJavaScript(QStringLiteral(
+                    "document.getElementById('contact-error')?.removeAttribute('hidden')"));
+            }
             return false;
         }
 

@@ -8,49 +8,46 @@ body {
 }
 .calculator {
     -webkit-user-select: none;
-    font-family: Verdana;
-    background: -webkit-linear-gradient(top, #f6f6f6 0%, #f7f7f7 25%, #f4f4f4 25%, #e8e8e8 100%);
-    background: linear-gradient(to bottom, #f6f6f6 0%, #f7f7f7 25%, #f4f4f4 25%, #e8e8e8 100%);
-    padding: 1em;
+    font-family: 'Segoe UI', 'Microsoft YaHei UI', sans-serif;
+    padding: .6em 1em .75em;
+    position: relative;
     width: auto;
     border-radius: 0.66em;
-    border: 1px solid #bbb;
+    background: white;
+    border: 1px solid #cbd6e5;
     margin: 0.33em;
-    box-shadow: 0.16em 0.16em 0.46em rgba(0, 0, 0, 0.35), inset 0 0 0.45em rgba(0, 0, 0, 0.3);
 }
 .calculator .title {
     font-weight:bold;
-    color:#333;
-    text-shadow:0 1px 1px rgba(0, 0, 0, 0.2);
+    color:#203046;
     display:block;
-    margin-top: -1.1em;
-    margin-right:25%;
-    top: 0.4em;
-    position:relative;
+    line-height: 22px;
+    margin: 0 28% 6px 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
 }
 .calculator .controls {
-    float: right;
-    margin: -1.3em 0.2em 0.25em 0;
+    position: absolute;
+    top: 7px;
+    right: 13px;
 }
 .calculator .controls button {
-    background: -webkit-linear-gradient(top, #666666 0%, #444444 100%);
-    background: linear-gradient(to bottom, #666666 0%, #444444 100%);
     padding: 0.12em 0.5em;
     border: none;
-    color: white;
+    color: #1d4ed8;
+    background: #eaf1ff;
+    font: inherit;
+    cursor: pointer;
     outline: none;
-    text-shadow: 0 -1px 0 black;
-    border-radius: 0 0 0.25em 0.25em;
-    box-shadow: inset 0 -1px 1px #000000, 0 1px 1px rgba(0, 0, 0, 0.5);
+    border-radius: 5px;
+    height: 22px;
 }
 .calculator .controls button + button {
     margin-left:2px;
 }
 .calculator .controls button:active {
-    background: -webkit-linear-gradient(bottom, #666666 0%, #444444 100%);
-    background: linear-gradient(to top, #666666 0%, #444444 100%);
-    box-shadow: inset 0 -1px 3px #000000;
-    color: #cccccc;
+    background: #dbeafe;
 }
 .calculator table {
     table-layout: fixed;
@@ -70,15 +67,13 @@ body {
     padding: 0.4rem;
     font-size: 1.5em;
     line-height: normal;
-    text-shadow: 0 1px 1px #ffffff;
-    color: #444f53;
-    background: -webkit-linear-gradient(top, #f6f8f9 0%, #d2edf2 70%, #c9e3e7 70%, #d4eff4 100%);
-    background: linear-gradient(to bottom, #f6f8f9 0%, #d2edf2 70%, #c9e3e7 70%, #d4eff4 100%);
+    background: #f3f7ff;
+    font-variant-numeric: tabular-nums;
+    color: #203046;
     border: 1px solid #d3d3d3;
-    border-top-color: #d0d0d0;
-    border-left-color: #d0d0d0;
+    border-top-color: #cbd6e5;
+    border-left-color: #cbd6e5;
     border-radius: 0.33rem;
-    box-shadow: 0 0 0.4rem #ffffff, inset 0.15rem 0.15rem 0.4rem rgba(21, 39, 54, 0.5);
 }
 .calculator .screen li {
     list-style-type: none;
@@ -181,16 +176,15 @@ body {
 }
 .calculator .screen .rear-screen ul {
     -webkit-user-select: initial;
-    height: 103.5%;
+    height: 100%;
     margin-right: 0.8rem;
     margin-bottom: 0;
     font-size: 1.3em;
-    background: -webkit-linear-gradient(top, #3b474f 0%, #131f21 51%, #0d1516 100%);
-    background: linear-gradient(to bottom, #3b474f 0%, #131f21 51%, #0d1516 100%);
-    box-shadow: 0 0 0.4rem #ffffff, inset 0.15rem 0.15rem 0.4rem rgba(21, 39, 54, 0.8);
-    text-shadow: 0 -1px 1px #000000;
-    color: #cbe7f4;
-    overflow-y: scroll;
+    color: white;
+    background: #203046;
+    overflow-y: auto;
+    scrollbar-color: #8ea5bf #203046;
+    scrollbar-width: thin;
 }
 .calculator .screen .rear-screen .expression-row {
     word-wrap:break-word;
@@ -208,7 +202,7 @@ body {
 .calculator .edit-area hr {
     margin: 0.7em 0 0.5em 0;
     border: none;
-    border-top: 1px solid #d0d0d0;
+    border-top: 1px solid #cbd6e5;
     border-bottom: 1px solid #fcfcfc;
 }
 .calculator .edit-area select {
@@ -247,7 +241,7 @@ body {
 .calculator .edit-area label {
     width: 100%;
     display: block;
-    color: #555555;
+    color: #334155;
     margin: 0.7em 0 0.5em 0;
 }
 .calculator .edit-area input[type=text],
@@ -255,30 +249,28 @@ body {
     display: block;
     box-sizing: border-box;
     width: 100%;
-    border: 1px solid #d0d0d0;
+    border: 1px solid #cbd6e5;
     font-size: 1em;
-    font-family: Verdana;
+    font-family: 'Segoe UI', 'Microsoft YaHei UI', sans-serif;
     border-radius: 3px;
     padding: 4px 2px;
-    box-shadow: inset 0.1em 0.1em 0.2em rgba(0, 0, 0, 0.2);
     resize: none;
 }
 .calculator .edit-area input[type=text][disabled],
 .calculator .edit-area textarea[disabled] {
     background-color: #eeeeee;
-    color: #555555;
+    color: #334155;
 }
 .calculator .edit-area .assignation {
     margin-top: 1em;
-    border: 1px solid #d0d0d0;
+    border: 1px solid #cbd6e5;
     padding: 0.5em;
-    box-shadow: inset 0 0 0.5em rgba(255, 255, 255, 1);
     border-radius: 3px;
 }
 .calculator .edit-area .assignation em {
     font-size: 1.1em;
     line-height: 1.1em;
-    color: #555555;
+    color: #334155;
     text-align: center;
     display: block;
 }
@@ -289,7 +281,7 @@ body {
     display: block;
     margin-top: 0.3em;
     font-size: 0.9em;
-    color: #777777;
+    color: #526174;
 }
 .calculator .edit-area .run {
     display: block;
@@ -305,76 +297,36 @@ body {
     margin: 0;
 }
 .calculator .buttons button {
-    outline: 0;
-    font-family: Verdana;
-    font-size: 1.2em;
-    font-weight: 500;
-    color: #555555;
-    background: -webkit-linear-gradient(bottom, #eeeeee 0%, #fdfdfd 100%);
-    background: linear-gradient(to top, #eeeeee 0%, #fdfdfd 100%);
-    border: 0.4em solid #ffffff;
-    border-top-width: 0.3em;
-    border-bottom-width: 0.5em;
-    border-bottom-color: #eeeeee;
-    border-right-color: #eeeeee;
-    border-radius: 0.33rem;
-    box-shadow: 0.2em 0.2em 0.2em 0.1em rgba(0, 0, 0, 0.2);
+    cursor: pointer;
+    font: 600 1.2em 'Segoe UI', 'Microsoft YaHei UI', sans-serif;
+    font-variant-numeric: tabular-nums;
+    color: #203046;
+    background: #f7f9fc;
+    border: 1px solid #dbe2eb;
+    border-radius: 7px;
     box-sizing: border-box;
     display: block;
     width: 100%;
-    height: 2.4rem;
-    padding: 0;
-    margin: 0;
-}
-.calculator .buttons button:hover {
-    color: #29a0b5;
-    background: -webkit-linear-gradient(bottom, #d0ecf0 0%, #ffffff 100%);
-    background: linear-gradient(to top, #d0ecf0 0%, #ffffff 100%);
-    border-bottom-color: #d0ecf0;
-    border-right-color: #d0ecf0;
-}
-.calculator .buttons button:active {
-    font-size: 1.1em;
-    color: #29a0b5;
-    border: 1px solid #cccccc;
-    background: -webkit-linear-gradient(bottom, #d0ecf0 0%, #ffffff 100%);
-    background: linear-gradient(to top, #d0ecf0 0%, #ffffff 100%);
-    box-shadow: inset 0 0 0.5em 0.2em rgba(0, 0, 0, 0.1), 0.1em 0.1em 0.2em #ffffff;
+    height: 2.26rem;
 }
 .calculator .buttons .alt button {
-    color: #2b8eac;
-    font-weight: bold;
+    background: #eaf1ff;
+    color: #1d4ed8;
+    border-color: #ccdbfe;
 }
-.calculator .buttons .edit button {
-    border:1px solid #aac3b2;
-    box-shadow: inset 0 0 1.5em 0.2em rgba(48, 114, 71, 0.3);
-    color: #678d74;
+.calculator .buttons .edit button { color: #1d4ed8; border-color: #93b3fd; }
+.calculator .buttons .danger button { color: #b42332; background: #fff4f4; }
+.calculator .buttons button:hover:not(:disabled),
+.calculator .controls button:hover { background: #dbeafe; border-color: #93b3fd; }
+.calculator .buttons button:active:not(:disabled) { background: #2563eb; color: white; }
+.calculator .buttons button:disabled {
+    color: #66748c;
+    background: #f1f4f8;
+    cursor: default;
 }
-.calculator .buttons .danger button {
-    font-weight: bold;
+.calculator :is(button, input, select, textarea):focus-visible {
+    outline: 2px solid #2563eb;
+    outline-offset: -2px;
 }
-.calculator .buttons .danger button:hover {
-    color: #cc5d54;
-    background: -webkit-linear-gradient(bottom, #f0dad0 0%, #ffffff 100%);
-    background: linear-gradient(to top, #f0dad0 0%, #ffffff 100%);
-    border-bottom-color: #f0dad0;
-    border-right-color: #f0dad0;
-}
-.calculator .buttons .danger button:active {
-    color: #cc5d54;
-    background: -webkit-linear-gradient(bottom, #f0dad0 0%, #ffffff 100%);
-    background: linear-gradient(to top, #f0dad0 0%, #ffffff 100%);
-}
-.calculator .buttons button[disabled] {
-    background: inherit;
-    box-shadow: 0.1em 0.1em 0.2em #ffffff;
-    border: 1px solid #cccccc;
-    color: #cccccc;
-}
-.calculator .buttons button[disabled]:hover {
-    background: inherit;
-    box-shadow: 0.1em 0.1em 0.2em #ffffff;
-}
-.calculator .buttons button[disabled]:active {
-    font-size: 1.2em;
-}
+.calculator :is(input, textarea) { caret-color: #2563eb; }
+.calculator ::selection { background: #dbeafe; color: #203046; }

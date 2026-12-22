@@ -1,10 +1,31 @@
-.input
-{
-	height: 25vh;
-	width: 100%;
+* { box-sizing: border-box; }
+body {
+    margin: 0;
+    padding: 16px;
+    background: white;
+    color: #203046;
+    font: 600 16px/1.4 "Microsoft YaHei UI", sans-serif;
+    border: 1px solid #cbd6e5;
+    border-radius: 12px;
+    height: 100vh;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
 }
-
-.output:hover
-{
-	cursor: grab;
+label, .preview { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+span { font-size: 13px; font-weight: 400; color: #51647e; }
+.input {
+    height: 30vh;
+    width: 100%;
+    background: #f7f9fc;
+    border: 1px solid #cbd6e5;
+    border-radius: 8px;
+    padding: 12px;
+    font: 17px/1.5 Consolas, monospace;
+    color: inherit;
+    resize: none;
 }
+.input:focus { outline: 2px solid #2563eb; }
+.output { flex: 1; display: flex; overflow: auto; align-items: center; text-align: center; padding: 8px; }
+.output img { cursor: grab; margin: auto; max-width: 100%; max-height: 100%; object-fit: contain; }
+.output img:active { cursor: grabbing; }

@@ -57,6 +57,9 @@ public:
     std::shared_ptr<UBGraphicsScene> scene();
 
     void forcedTabletRelease();
+    bool hasActiveStroke() const;
+    bool finishActiveStroke();
+    void repaintInk(const QRect &damage);
 
     void setToolCursor(int tool);
 
@@ -159,6 +162,9 @@ private:
     bool mPendingStylusReleaseEvent;
 
     bool mMouseButtonIsPressed;
+    QRegion mPendingInk;
+    QRegion mUnpaintedInk;
+    QTimer mInkRetry;
     bool mMiddleButtonPanActive;
     QPointF mPreviousPoint;
     QPoint mMouseDownPos;

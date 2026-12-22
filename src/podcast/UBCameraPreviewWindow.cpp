@@ -19,6 +19,21 @@
 #include <windows.h>
 #endif
 
+namespace {
+// Prefer an advertised HD format with enough frames for natural motion. Never
+// request 4K just to shrink it for a picture-in-picture overlay. Leave the
+// backend default alone for devices that expose no suitable video format.
+int cameraFormatScore(const QSize &size, float rate)
+{
+    if (size.isEmpty() || qMax(size.width(), size.height()) > 1920
+            || qMin(size.width(), size.height()) > 1080 || !qIsFinite(rate) || rate < 15)
+        return -1;
+    const int pixels = size.width() * size.height();
+    const int fluidHD = rate >= 23.9f && pixels >= 1280 * 720 ? 3000000 : 0;
+    return fluidHD + pixels - qRound(qAbs(30.f - rate) * 100);
+}
+}
+
 UBCameraPreviewWindow::UBCameraPreviewWindow(QWidget *parent)
     : QWidget(parent, Qt::Tool | Qt::FramelessWindowHint
                        | Qt::WindowStaysOnTopHint
@@ -27,14 +42,15 @@ UBCameraPreviewWindow::UBCameraPreviewWindow(QWidget *parent)
     , mCaptureSession(nullptr)
     , mVideoSink(nullptr)
     , mDragging(false)
-    , mUserAdjustedGeometry(false)
 {
     setAttribute(Qt::WA_TranslucentBackground);
     setAttribute(Qt::WA_ShowWithoutActivating);
     setMouseTracking(true);
     setFocusPolicy(Qt::NoFocus);
     setWindowTitle(QStringLiteral("摄像头预览"));
-    resize(240, 150);
+    setAccessibleName(windowTitle());
+    setToolTip(QStringLiteral("拖动画面移动，拖动边角缩放。也可在录制设置 › 摄像头中选择大小。"));
+    resize(240, 135);
 }
 
 UBCameraPreviewWindow::~UBCameraPreviewWindow()
@@ -78,6 +94,17 @@ bool UBCameraPreviewWindow::startCamera()
     mCaptureSession = new QMediaCaptureSession(this);
     mVideoSink = new QVideoSink(this);
     mCamera = new QCamera(device, this);
+    int bestScore = -1;
+    QCameraFormat preferred;
+    for (const auto &format : device.videoFormats()) {
+        const int score = cameraFormatScore(format.resolution(), format.maxFrameRate());
+        if (score > bestScore) {
+            preferred = format;
+            bestScore = score;
+        }
+    }
+    if (!preferred.isNull())
+        mCamera->setCameraFormat(preferred);
 
     mCaptureSession->setCamera(mCamera);
     mCaptureSession->setVideoSink(mVideoSink);
@@ -137,26 +164,55 @@ bool UBCameraPreviewWindow::hasFrame() const
 
 void UBCameraPreviewWindow::setInteractionBounds(const QRect &bounds)
 {
+    if (bounds.isEmpty() || mInteractionBounds == bounds)
+        return;
     mInteractionBounds = bounds;
-    if (!bounds.isEmpty() && isVisible())
-        setGeometry(constrainedGeometry(geometry(), Qt::Edges()));
+    applyLayout();
 }
 
-bool UBCameraPreviewWindow::hasUserAdjustedGeometry() const
+void UBCameraPreviewWindow::setWidthPercent(int percent)
 {
-    return mUserAdjustedGeometry;
+    mWidthPercent = qBound(8, percent, 65);
+    applyLayout();
 }
 
-QImage UBCameraPreviewWindow::renderedPreview()
+QSize UBCameraPreviewWindow::fittedSize(int requestedWidth) const
 {
-    if (mCurrentFrame.isNull())
-        return QImage();
+    // Preserve the actual camera aspect ratio (including 4:3 cameras).
+    const QSize source = mCurrentFrame.isNull() ? QSize(16, 9) : mCurrentFrame.size();
+    const qreal ratio = qreal(source.width()) / source.height();
+    const int limit = mInteractionBounds.isEmpty() ? 1920 : qMax(1, qMin(
+            qRound(mInteractionBounds.width() * .65),
+            qFloor(mInteractionBounds.height() * .85 * ratio)));
+    // A fixed pixel minimum would make every preset the same on a small
+    // selection. Keep the 8% drag limit on large displays, too.
+    const int minimum = qMax(48, qRound(mInteractionBounds.width() * .08));
+    const int width = qBound(qMin(minimum, limit), requestedWidth, limit);
+    return QSize(width, qMax(1, qRound(width / ratio)));
+}
 
-    QImage preview(size(), QImage::Format_ARGB32_Premultiplied);
-    preview.fill(Qt::transparent);
-    QPainter painter(&preview);
-    render(&painter, QPoint(), QRegion(), QWidget::DrawWindowBackground);
-    return preview;
+QRect UBCameraPreviewWindow::insideBounds(QRect rect) const
+{
+    if (!mInteractionBounds.isEmpty()) {
+        const QRect &area = mInteractionBounds;
+        rect.moveLeft(qBound(area.left(), rect.left(), qMax(area.left(), area.right() + 1 - rect.width())));
+        rect.moveTop(qBound(area.top(), rect.top(), qMax(area.top(), area.bottom() + 1 - rect.height())));
+    }
+    return rect;
+}
+
+void UBCameraPreviewWindow::applyLayout()
+{
+    if (mInteractionBounds.isEmpty() || mDragging)
+        return;
+    const auto &area = mInteractionBounds;
+    const QSize size = fittedSize(qRound(area.width() * mWidthPercent / 100.));
+    const int dx = area.width() - size.width(), dy = area.height() - size.height();
+    const int margin = qBound(12, area.width() / 80, 28);
+    const QPoint offset = mRelativePosition.x() < 0
+            ? QPoint(dx - margin, margin)
+            : QPoint(qRound(mRelativePosition.x() * dx), qRound(mRelativePosition.y() * dy));
+    setGeometry(insideBounds(QRect(area.topLeft() + offset, size)));
 }
 
 void UBCameraPreviewWindow::videoFrameChanged(const QVideoFrame &frame)
@@ -170,8 +226,10 @@ void UBCameraPreviewWindow::videoFrameChanged(const QVideoFrame &frame)
     if (image.isNull())
         return;
 
-    // A mirrored self-view feels natural and matches common meeting software.
-    mCurrentFrame = image.mirrored(true, false);
+    const bool sizeChanged = image.size() != mCurrentFrame.size();
+    mCurrentFrame = image;
+    if (sizeChanged)
+        applyLayout();
     update();
 }
 
@@ -187,62 +245,61 @@ void UBCameraPreviewWindow::cameraErrorOccurred()
     emit cameraUnavailable(message);
 }
 
-void UBCameraPreviewWindow::paintEvent(QPaintEvent *event)
+void UBCameraPreviewWindow::paintFrame(QPainter &painter, const QRectF &target) const
 {
-    Q_UNUSED(event);
-
-    QPainter painter(this);
-    painter.setRenderHint(QPainter::Antialiasing, true);
-    painter.setRenderHint(QPainter::SmoothPixmapTransform, true);
-
-    const QRectF outer = QRectF(rect()).adjusted(1.5, 1.5, -1.5, -1.5);
-    const qreal cornerRadius = 22.0;
-
-    QPainterPath clipPath;
-    clipPath.addRoundedRect(outer, cornerRadius, cornerRadius);
-    painter.setClipPath(clipPath);
-    painter.fillRect(rect(), QColor(15, 23, 42, 242));
-
-    if (!mCurrentFrame.isNull())
-    {
-        const QSizeF targetSize = outer.size();
-        const QSizeF frameSize = mCurrentFrame.size();
-        const qreal targetRatio = targetSize.width() / targetSize.height();
-        const qreal frameRatio = frameSize.width() / frameSize.height();
-
-        QRectF sourceRect(QPointF(0, 0), frameSize);
-        if (frameRatio > targetRatio)
-        {
-            const qreal sourceWidth = frameSize.height() * targetRatio;
-            sourceRect.setLeft((frameSize.width() - sourceWidth) / 2.0);
-            sourceRect.setWidth(sourceWidth);
-        }
-        else
-        {
-            const qreal sourceHeight = frameSize.width() / targetRatio;
-            sourceRect.setTop((frameSize.height() - sourceHeight) / 2.0);
-            sourceRect.setHeight(sourceHeight);
-        }
-
-        painter.drawImage(outer, mCurrentFrame, sourceRect);
-    }
-    else
-    {
+    if (target.isEmpty())
+        return;
+    painter.save();
+    painter.setRenderHint(QPainter::Antialiasing);
+    painter.setRenderHint(QPainter::SmoothPixmapTransform);
+    const QRectF outer = target.adjusted(1.5, 1.5, -1.5, -1.5);
+    constexpr qreal radius = 14;
+    QPainterPath clip;
+    clip.addRoundedRect(outer, radius, radius);
+    painter.save();
+    painter.setClipPath(clip, Qt::IntersectClip);
+    if (!mCurrentFrame.isNull()) {
+        // Mirror while drawing instead of copying a full HD image per frame.
+        painter.translate(target.left() + target.right(), 0);
+        painter.scale(-1, 1);
+        painter.drawImage(target, mCurrentFrame);
+    } else {
+        painter.fillRect(outer, QColor(15, 23, 42, 242));
         painter.setPen(QColor(226, 232, 240));
-        QFont font = painter.font();
-        font.setPointSize(10);
-        painter.setFont(font);
         painter.drawText(outer, Qt::AlignCenter, QStringLiteral("摄像头启动中…"));
     }
-
-    painter.setClipping(false);
-    painter.setPen(QPen(QColor(255, 255, 255, 185), 2.0));
+    painter.restore();
+    painter.setPen(QPen(QColor(255, 255, 255, 190), 2.0));
     painter.setBrush(Qt::NoBrush);
-    painter.drawRoundedRect(outer, cornerRadius, cornerRadius);
+    painter.drawRoundedRect(outer, radius, radius);
+    painter.restore();
+}
 
-    painter.setPen(Qt::NoPen);
-    painter.setBrush(QColor(34, 197, 94));
-    painter.drawEllipse(QPointF(17, 17), 5.0, 5.0);
+void UBCameraPreviewWindow::paintEvent(QPaintEvent *)
+{
+    QPainter painter(this);
+    paintFrame(painter, rect());
+    painter.setRenderHint(QPainter::Antialiasing);
+    if (hasFrame()) {
+        painter.setPen(QPen(Qt::white, 1.5));
+        painter.setBrush(QColor(22, 163, 74));
+        painter.drawEllipse(QPointF(15, 15), 4.5, 4.5);
+    }
+
+    // Keep the two lower grips easy to find against dark or light footage.
+    const qreal scale = qMin(1., qMin(width() / 82., height() / 64.));
+    for (bool right : {false, true}) {
+        painter.save();
+        painter.translate(right ? width() : 0, height());
+        painter.scale(right ? -scale : scale, scale);
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(QColor(15, 23, 42, 172));
+        painter.drawRoundedRect(QRectF(6, -28, 22, 22), 8, 8);
+        painter.setPen(QPen(Qt::white, 1.8, Qt::SolidLine, Qt::RoundCap));
+        painter.drawLine(12, -21, 21, -12);
+        painter.drawLine(12, -16, 16, -12);
+        painter.restore();
+    }
 }
 
 void UBCameraPreviewWindow::showEvent(QShowEvent *event)
@@ -263,7 +320,6 @@ void UBCameraPreviewWindow::mousePressEvent(QMouseEvent *event)
     mResizeEdges = resizeEdgesAt(event->position().toPoint());
     mDragStartGeometry = geometry();
     mDragStartGlobalPosition = event->globalPosition().toPoint();
-    mUserAdjustedGeometry = true;
     if (mResizeEdges == Qt::Edges())
         setCursor(Qt::ClosedHandCursor);
     event->accept();
@@ -288,17 +344,24 @@ void UBCameraPreviewWindow::mouseMoveEvent(QMouseEvent *event)
     }
     else
     {
-        if (mResizeEdges.testFlag(Qt::LeftEdge))
-            adjusted.setLeft(adjusted.left() + delta.x());
-        if (mResizeEdges.testFlag(Qt::RightEdge))
-            adjusted.setRight(adjusted.right() + delta.x());
-        if (mResizeEdges.testFlag(Qt::TopEdge))
-            adjusted.setTop(adjusted.top() + delta.y());
-        if (mResizeEdges.testFlag(Qt::BottomEdge))
-            adjusted.setBottom(adjusted.bottom() + delta.y());
+        const bool left = mResizeEdges.testFlag(Qt::LeftEdge);
+        const bool top = mResizeEdges.testFlag(Qt::TopEdge);
+        const int dx = left ? -delta.x() : delta.x();
+        const int dy = top ? -delta.y() : delta.y();
+        const bool horizontal = left || mResizeEdges.testFlag(Qt::RightEdge);
+        const bool vertical = top || mResizeEdges.testFlag(Qt::BottomEdge);
+        const qreal ratio = qreal(adjusted.width()) / qMax(1, adjusted.height());
+        const int change = !vertical || (horizontal && qAbs(dx) >= qAbs(dy))
+                ? dx : qRound(dy * ratio);
+        const QSize size = fittedSize(adjusted.width() + change);
+        const auto anchor = adjusted;
+        adjusted.setSize(size);
+        if (left) adjusted.moveRight(anchor.right());
+        if (top) adjusted.moveBottom(anchor.bottom());
+        if (!horizontal) adjusted.moveCenter(QPoint(anchor.center().x(), adjusted.center().y()));
+        if (!vertical) adjusted.moveCenter(QPoint(adjusted.center().x(), anchor.center().y()));
     }
-
-    setGeometry(constrainedGeometry(adjusted, mResizeEdges));
+    setGeometry(insideBounds(adjusted));
     event->accept();
 }
 
@@ -307,6 +370,15 @@ void UBCameraPreviewWindow::mouseReleaseEvent(QMouseEvent *event)
     if (event->button() == Qt::LeftButton && mDragging)
     {
         mDragging = false;
+        if (!mInteractionBounds.isEmpty() && geometry() != mDragStartGeometry) {
+            const auto offset = pos() - mInteractionBounds.topLeft();
+            mRelativePosition = QPointF(qreal(offset.x()) / qMax(1, mInteractionBounds.width() - width()),
+                    qreal(offset.y()) / qMax(1, mInteractionBounds.height() - height()));
+            if (mResizeEdges != Qt::Edges()) {
+                mWidthPercent = qBound(8, qRound(100. * width() / mInteractionBounds.width()), 65);
+                emit widthPercentChanged(mWidthPercent);
+            }
+        }
         mResizeEdges = Qt::Edges();
         updateInteractionCursor(event->position().toPoint());
         event->accept();
@@ -324,7 +396,10 @@ void UBCameraPreviewWindow::leaveEvent(QEvent *event)
 
 Qt::Edges UBCameraPreviewWindow::resizeEdgesAt(const QPoint &position) const
 {
-    constexpr int edgeWidth = 10;
+    const int corner = qMin(30, qMin(width(), height()) / 3);
+    const bool inCorner = (position.x() < corner || position.x() >= width() - corner)
+            && (position.y() < corner || position.y() >= height() - corner);
+    const int edgeWidth = inCorner ? corner : qMin(9, corner / 2);
     Qt::Edges edges;
     if (position.x() <= edgeWidth)
         edges |= Qt::LeftEdge;
@@ -352,60 +427,14 @@ void UBCameraPreviewWindow::updateInteractionCursor(const QPoint &position)
                 && edges.testFlag(Qt::TopEdge))
                 || (edges.testFlag(Qt::RightEdge)
                 && edges.testFlag(Qt::BottomEdge));
-        setCursor(forwardDiagonal ? Qt::SizeFDiagCursor : Qt::SizeBDiagCursor);
+        setCursor(forwardDiagonal ? Qt::SizeBDiagCursor : Qt::SizeFDiagCursor);
     }
     else if (horizontal)
         setCursor(Qt::SizeHorCursor);
     else if (vertical)
         setCursor(Qt::SizeVerCursor);
     else
-        setCursor(Qt::SizeAllCursor);
-}
-
-QRect UBCameraPreviewWindow::constrainedGeometry(
-        const QRect &requestedGeometry, Qt::Edges resizeEdges) const
-{
-    constexpr int minimumWidth = 140;
-    constexpr int minimumHeight = 88;
-
-    QRect result = requestedGeometry;
-    const QRect bounds = mInteractionBounds;
-    const int effectiveMinimumWidth = bounds.isEmpty()
-            ? minimumWidth : qMin(minimumWidth, bounds.width());
-    const int effectiveMinimumHeight = bounds.isEmpty()
-            ? minimumHeight : qMin(minimumHeight, bounds.height());
-
-    if (result.width() < effectiveMinimumWidth)
-    {
-        if (resizeEdges.testFlag(Qt::LeftEdge))
-            result.setLeft(result.right() - effectiveMinimumWidth + 1);
-        else
-            result.setRight(result.left() + effectiveMinimumWidth - 1);
-    }
-    if (result.height() < effectiveMinimumHeight)
-    {
-        if (resizeEdges.testFlag(Qt::TopEdge))
-            result.setTop(result.bottom() - effectiveMinimumHeight + 1);
-        else
-            result.setBottom(result.top() + effectiveMinimumHeight - 1);
-    }
-
-    if (bounds.isEmpty())
-        return result;
-
-    if (result.width() > bounds.width())
-        result.setWidth(bounds.width());
-    if (result.height() > bounds.height())
-        result.setHeight(bounds.height());
-    if (result.left() < bounds.left())
-        result.moveLeft(bounds.left());
-    if (result.top() < bounds.top())
-        result.moveTop(bounds.top());
-    if (result.right() > bounds.right())
-        result.moveRight(bounds.right());
-    if (result.bottom() > bounds.bottom())
-        result.moveBottom(bounds.bottom());
-    return result;
+        setCursor(Qt::OpenHandCursor);
 }
 
 void UBCameraPreviewWindow::ensureSystemTopMost()

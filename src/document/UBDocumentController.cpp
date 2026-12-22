@@ -507,6 +507,39 @@ QVariant UBDocumentTreeModel::data(const QModelIndex &index, int role) const
         }
     }
 
+    if (index.column() == 0 && dataNode->nodeType() == UBDocumentTreeNode::Document
+            && (role == PageCount || role == DocumentSummary || role == Qt::ToolTipRole
+                || role == Qt::AccessibleDescriptionRole)) {
+        const auto proxy = dataNode->proxyData();
+        if (!proxy)
+            return {};
+        if (role == PageCount)
+            return proxy->pageCount();
+
+        const QString count = QStringLiteral("%1 页").arg(proxy->pageCount());
+        const auto created = proxy->documentDate();
+        const auto modified = proxy->lastUpdate();
+        if (role == Qt::ToolTipRole)
+            return QStringLiteral("%1\n%2\n创建：%3\n修改：%4").arg(
+                    dataNode->displayName(), count, UBStringUtils::toLittleEndian(created),
+                    UBStringUtils::toLittleEndian(modified));
+
+        const auto order = UBSettings::settings()->documentSortKind->get().toInt();
+        if (order == UBDocumentController::Alphabetical
+                && !UBSettings::settings()->showDateColumnOnAlphabeticalSort->get().toBool())
+            return count;
+        const bool byEdit = order == UBDocumentController::UpdateDate && modified.isValid();
+        const auto stamp = byEdit ? modified : created;
+        // Don't repeat the same minute if OpenBoard named the file by date.
+        const auto title = dataNode->displayName().simplified();
+        if (!stamp.isValid() || title == stamp.toString(QStringLiteral("yyyy/M/d HH:mm"))
+                || title == stamp.toString(QStringLiteral("yyyy/MM/dd HH:mm"))
+                || title == stamp.toString(QStringLiteral("yyyy/M/d H:mm")))
+            return count;
+        return count + (byEdit ? QStringLiteral("  ·  修改 ") : QStringLiteral("  ·  创建 "))
+                + UBStringUtils::toLittleEndian(stamp);
+    }
+
     if(role == UBDocumentTreeModel::CreationDate){
         return findNodeDate(dataNode, UBSettings::documentDate);
     }
@@ -1921,9 +1954,60 @@ void UBDocumentTreeItemDelegate::setModelData(QWidget *editor, QAbstractItemMode
     }
 }
 
-void UBDocumentTreeItemDelegate::paint(QPainter * painter, const QStyleOptionViewItem & option, const QModelIndex &index) const
+QSize UBDocumentTreeItemDelegate::sizeHint(const QStyleOptionViewItem& option,
+                                          const QModelIndex& index) const
 {
-    QStyledItemDelegate::paint(painter, option, index);
+    auto size = QStyledItemDelegate::sizeHint(option, index);
+    const bool document = index.data(UBDocumentTreeModel::PageCount).isValid();
+    const int line = option.fontMetrics.height();
+    size.setHeight(qMax(size.height(), document ? qMax(56, line * 2 + 16) : qMax(34, line + 10)));
+    return size;
+}
+
+void UBDocumentTreeItemDelegate::paint(QPainter* painter, const QStyleOptionViewItem& option,
+                                       const QModelIndex& index) const
+{
+    const auto description = index.data(UBDocumentTreeModel::DocumentSummary);
+    if (!description.isValid()) {
+        QStyledItemDelegate::paint(painter, option, index);
+        return;
+    }
+    QStyleOptionViewItem entry(option);
+    initStyleOption(&entry, index);
+    const bool selected = entry.state.testFlag(QStyle::State_Selected);
+    const bool hovered = entry.state.testFlag(QStyle::State_MouseOver);
+    painter->save();
+    painter->setClipRect(entry.rect, Qt::IntersectClip);
+    if (selected || hovered)
+        painter->fillRect(entry.rect, selected ? QColor("#eaf1ff") : QColor("#f3f7fd"));
+
+    const auto rect = entry.rect.adjusted(7, 0, -10, 0);
+    const auto title = entry.text;
+    const auto titleArea = rect.adjusted(28, 0, 0, 0);
+    const int midY = rect.center().y();
+    const auto iconRect = QRect(rect.left(), midY - 10, 20, 20);
+    entry.icon.paint(painter, iconRect);
+    QFont titleFont = entry.font;
+    titleFont.setPixelSize(qMax(13, entry.fontMetrics.height() - 3));
+    titleFont.setWeight(selected ? QFont::DemiBold : QFont::Medium);
+    painter->setFont(titleFont);
+    painter->setPen(selected ? QColor("#1d4ed8") : QColor("#20334c"));
+    const QRect top(titleArea.left(), titleArea.top(), titleArea.width(), titleArea.height()/2);
+    painter->drawText(top, Qt::AlignLeft | Qt::AlignBottom,
+                      painter->fontMetrics().elidedText(title, Qt::ElideMiddle, top.width()));
+    QFont detail = titleFont;
+    detail.setPixelSize(qMax(12, titleFont.pixelSize() - 1));
+    detail.setWeight(QFont::Normal);
+    painter->setFont(detail);
+    painter->setPen(selected ? QColor("#385684") : QColor("#526174"));
+    const QRect bottom = top.translated(0, top.height() + 3);
+    painter->drawText(bottom, Qt::AlignLeft | Qt::AlignTop,
+                      painter->fontMetrics().elidedText(description.toString(), Qt::ElideRight, bottom.width()));
+    if (entry.state.testFlag(QStyle::State_HasFocus)) {
+        painter->setPen(QColor("#739eee"));
+        painter->drawRect(entry.rect.adjusted(0, 0, -1, -1));
+    }
+    painter->restore();
 }
 
 UBDocumentController::UBDocumentController(UBMainWindow* mainWindow)
@@ -2357,9 +2441,11 @@ void UBDocumentController::setupViews()
         mDocumentUI->documentTreeView->viewport()->setAcceptDrops(true);
         mDocumentUI->documentTreeView->setDropIndicatorShown(true);
         mDocumentUI->documentTreeView->header()->setStretchLastSection(false);
-        mDocumentUI->documentTreeView->header()->setSectionResizeMode(0, QHeaderView::ResizeToContents);
-        mDocumentUI->documentTreeView->header()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
-        mDocumentUI->documentTreeView->header()->setSectionResizeMode(2, QHeaderView::ResizeToContents);
+        mDocumentUI->documentTreeView->header()->setSectionResizeMode(0, QHeaderView::Stretch);
+        mDocumentUI->documentTreeView->setUniformRowHeights(false);
+        mDocumentUI->documentTreeView->setMouseTracking(true);
+        mDocumentUI->documentTreeView->setIndentation(18);
+        mDocumentUI->documentTreeView->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
 
         const int splitterLeftSize = UBSettings::settings()->documentSplitterLeftSize->get().toInt();
         const int splitterRightSize = UBSettings::settings()->documentSplitterRightSize->get().toInt();
@@ -2368,7 +2454,9 @@ void UBDocumentController::setupViews()
         splitterSizes.append(splitterRightSize);
         mDocumentUI->splitter->setSizes(splitterSizes);
 
-        //mDocumentUI->documentTreeView->hideColumn(1);
+        // Keep the date columns in the model for sorting and show one
+        // compact secondary line instead of forcing a horizontal scrollbar.
+        mDocumentUI->documentTreeView->hideColumn(1);
         mDocumentUI->documentTreeView->hideColumn(2);
 
         sortDocuments(sortKind, sortOrder);
@@ -2408,19 +2496,7 @@ void UBDocumentController::setupViews()
 
 void UBDocumentController::refreshDateColumns()
 {
-    if (UBSettings::settings()->documentSortKind->get().toInt() == UBDocumentController::Alphabetical)
-    {
-        if (!UBSettings::settings()->showDateColumnOnAlphabeticalSort->get().toBool())
-        {
-            mDocumentUI->documentTreeView->hideColumn(1);
-            mDocumentUI->documentTreeView->hideColumn(2);
-        }
-        else
-        {
-            mDocumentUI->documentTreeView->showColumn(1);
-            mDocumentUI->documentTreeView->hideColumn(2);
-        }
-    }
+    mDocumentUI->documentTreeView->viewport()->update();
 }
 
 void UBDocumentController::reorderDocuments()
@@ -2437,25 +2513,17 @@ void UBDocumentController::sortDocuments(int kind, int order)
     if(order == UBDocumentController::DESC)
         sortOrder = Qt::DescendingOrder;
 
-    if(kind == UBDocumentController::CreationDate){
+    if (kind == CreationDate) {
         mSortFilterProxyModel->setSortRole(UBDocumentTreeModel::CreationDate);
         mSortFilterProxyModel->sort(1, sortOrder);
-        mDocumentUI->documentTreeView->showColumn(1);
-        mDocumentUI->documentTreeView->hideColumn(2);
-    }else if(kind == UBDocumentController::UpdateDate){
+    } else if (kind == UpdateDate) {
         mSortFilterProxyModel->setSortRole(UBDocumentTreeModel::UpdateDate);
         mSortFilterProxyModel->sort(2, sortOrder);
-        mDocumentUI->documentTreeView->hideColumn(1);
-        mDocumentUI->documentTreeView->showColumn(2);
-    }else{
+    } else {
         mSortFilterProxyModel->setSortRole(Qt::DisplayRole);
         mSortFilterProxyModel->sort(0, sortOrder);
-        if (!UBSettings::settings()->showDateColumnOnAlphabeticalSort->get().toBool())
-        {
-            mDocumentUI->documentTreeView->hideColumn(1);
-            mDocumentUI->documentTreeView->hideColumn(2);
-        }
     }
+    refreshDateColumns();
 
     mDocumentUI->documentTreeView->setSelectedAndExpanded(firstSelectedTreeIndex(), true);
 }
@@ -2535,41 +2603,19 @@ void UBDocumentController::hide()
 
 void UBDocumentController::openSelectedItem()
 {
-    QApplication::setOverrideCursor(QCursor(Qt::WaitCursor));
-
-    QList<QGraphicsItem*> selectedItems = mDocumentUI->thumbnailWidget->selectedItems();
-
-    if (selectedItems.count() > 0)
+    const auto selected = mDocumentUI->thumbnailWidget->selectedItems();
+    if (!selected.isEmpty())
     {
-        UBThumbnail* thumb = dynamic_cast<UBThumbnail*> (selectedItems.last());
-
+        auto* thumb = dynamic_cast<UBThumbnail*>(selected.last());
         if (thumb)
-        {
-            std::shared_ptr<UBDocumentProxy> proxy = mDocumentUI->thumbnailWidget->document()->proxy();
-
-            if (proxy && isOKToOpenDocument(proxy))
-            {
-                UBApplication::showMessage(tr("Opening document in Board. Please wait..."), true);
-                UBApplication::applicationController->showBoard();
-                mBoardController->setActiveDocumentScene(proxy, thumb->sceneIndex());
-            }
-        }
-    }
-    else
-    {
-        std::shared_ptr<UBDocumentProxy> proxy = selectedDocumentProxy();
-
-        if (proxy && isOKToOpenDocument(proxy))
-        {
-            UBApplication::showMessage(tr("Opening document in Board. Please wait..."), true);
-            mBoardController->setActiveDocumentScene(proxy);
-            UBApplication::applicationController->showBoard();
-        }
+            thumbnailPageDoubleClicked(thumb, thumb->sceneIndex());
+        return;
     }
 
-    UBApplication::showMessage(tr("Document opened successfully"), false);
-
-    QApplication::restoreOverrideCursor();
+    const auto proxy = selectedDocumentProxy();
+    if (proxy && isOKToOpenDocument(proxy) &&
+        mBoardController->openReadablePage(proxy, proxy->lastVisitedSceneIndex()))
+        UBApplication::applicationController->showBoard();
 }
 
 void UBDocumentController::duplicateSelectedItem()
@@ -2598,20 +2644,25 @@ void UBDocumentController::duplicateSelectedItem()
         if (selectedSceneIndexes.count() > 0)
         {
             auto document = UBDocument::getDocument(selectedDocument());
-            int offset = 0;
-            foreach(int sceneIndex, selectedSceneIndexes)
+            std::sort(selectedSceneIndexes.begin(), selectedSceneIndexes.end());
+            int duplicated = 0;
+            int lastCopy = -1;
+            for (const int sceneIndex : std::as_const(selectedSceneIndexes))
             {
-                document->duplicatePage(sceneIndex + offset);
-                offset++;
+                const int previousCount = selectedDocument()->pageCount();
+                document->duplicatePage(sceneIndex + duplicated);
+                if (selectedDocument()->pageCount() > previousCount)
+                    lastCopy = sceneIndex + ++duplicated;
             }
 
-            QDateTime now = QDateTime::currentDateTime();
-            selectedDocument()->setMetaData(UBSettings::documentUpdatedAt, UBStringUtils::toUtcIsoDateTime(now));
-            UBMetadataDcSubsetAdaptor::persist(selectedDocument());
-            int selectedThumbnailIndex = selectedSceneIndexes.last() + selectedSceneIndexes.size();
-            mDocumentUI->thumbnailWidget->selectItemAt(selectedThumbnailIndex);
-            int sceneCount = selectedSceneIndexes.count();
-            UBApplication::showMessage(tr("duplicated %1 page","duplicated %1 pages",sceneCount).arg(sceneCount), false);
+            if (duplicated > 0)
+            {
+                selectedDocument()->setMetaData(UBSettings::documentUpdatedAt, UBStringUtils::toUtcIsoDateTime(QDateTime::currentDateTime()));
+                UBMetadataDcSubsetAdaptor::persist(selectedDocument());
+                mDocumentUI->thumbnailWidget->selectItemAt(lastCopy);
+                UBApplication::showMessage(QStringLiteral("已复制 %1 页，跳过 %2 个无法读取的页面。")
+                    .arg(duplicated).arg(selectedSceneIndexes.size() - duplicated));
+            }
         }
     }
     else
@@ -3407,20 +3458,12 @@ void UBDocumentController::thumbnailPageDoubleClicked(QGraphicsItem* item, int i
         }
     }
 
-    QApplication::setOverrideCursor(QCursor(Qt::WaitCursor));
-    UBThumbnail* thumb = qgraphicsitem_cast<UBThumbnail*> (item);
+    if (!qgraphicsitem_cast<UBThumbnail*>(item) || !mDocumentUI->thumbnailWidget->document())
+        return;
 
-    if (thumb) {
-        std::shared_ptr<UBDocumentProxy> proxy = mDocumentUI->thumbnailWidget->document()->proxy();
-        if (proxy && isOKToOpenDocument(proxy)) {
-            UBApplication::showMessage(tr("Opening document in Board. Please wait..."), true);
-            mBoardController->setActiveDocumentScene(proxy, index);
-            UBApplication::applicationController->showBoard();
-        }
-    }
-
-    UBApplication::showMessage(tr("Document opened successfully"), false);
-    QApplication::restoreOverrideCursor();
+    const auto proxy = mDocumentUI->thumbnailWidget->document()->proxy();
+    if (proxy && isOKToOpenDocument(proxy) && mBoardController->openReadablePage(proxy, index))
+        UBApplication::applicationController->showBoard();
 }
 
 

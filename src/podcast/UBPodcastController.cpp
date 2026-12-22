@@ -68,6 +68,7 @@
 #include <QMediaDevices>
 #include <QMessageBox>
 #include <QSaveFile>
+#include <QScopedValueRollback>
 #include <QStandardPaths>
 #include <QTimer>
 #include <QDialogButtonBox>
@@ -916,6 +917,12 @@ UBPodcastController::UBPodcastController(QObject* pParent)
     connect(UBApplication::app(), SIGNAL(aboutToQuit()),
             this, SLOT(applicationAboutToQuit()));
 
+    // Shortcuts are available before the palette is first shown. Bind once
+    // at controller startup so every start path can restore the controls.
+    connect(UBApplication::mainWindow->actionPodcastRecord, &QAction::triggered,
+            this, &UBPodcastController::recordToggled);
+    connect(UBApplication::mainWindow->actionPodcastPause, &QAction::triggered,
+            this, &UBPodcastController::pauseToggled);
     connect(mCleanScreenRecording, &UBCleanScreenRecording::pauseRequested, this, [this] {
         if (mRestartConfirmationOpen) return;
         if (mRecordingState == Recording) pause();
@@ -1053,7 +1060,6 @@ void UBPodcastController::setSourceWidget(QWidget* pWidget)
             {
                 connect(UBApplication::boardController, SIGNAL(activeSceneChanged()), this, SLOT(activeSceneChanged()));
                 connect(UBApplication::boardController, SIGNAL(backgroundChanged()), this, SLOT(sceneBackgroundChanged()));
-                connect(UBApplication::boardController, SIGNAL(controlViewportChanged()), this, SLOT(activeSceneChanged()));
 
                 activeSceneChanged();
             }
@@ -1061,7 +1067,6 @@ void UBPodcastController::setSourceWidget(QWidget* pWidget)
             {
                 disconnect(UBApplication::boardController, SIGNAL(activeSceneChanged()), this, SLOT(activeSceneChanged()));
                 disconnect(UBApplication::boardController, SIGNAL(backgroundChanged()), this, SLOT(sceneBackgroundChanged()));
-                disconnect(UBApplication::boardController, SIGNAL(controlViewportChanged()), this, SLOT(activeSceneChanged()));
 
                 mSourceScene = nullptr;
 
@@ -1093,8 +1098,12 @@ UBPodcastController* UBPodcastController::instance()
 
 void UBPodcastController::start()
 {
-    if (mRecordingState == Stopped)
+    if (mRecordingState == Stopped && !mStarting && !mApplicationIsClosing)
     {
+        QScopedValueRollback<bool> starting(mStarting, true);
+        // Shortcuts and restart need the same accessible controls as a click.
+        // Create them before selecting any full-screen capture exclusions.
+        toggleRecordingPalette(true);
         mInitialized = false;
         mEmptyChapter = true;
         mEncodingError.clear();
@@ -1152,7 +1161,7 @@ void UBPodcastController::start()
         // Area/window selection may change the source rectangle after the
         // camera was enabled. Keep the on-screen avatar inside the exact
         // region that will be recorded.
-        if (desktopRecording && mCameraPreview && mCameraPreview->isVisible())
+        if (mCameraPreview && mCameraPreview->isVisible())
             positionCameraPreview();
 
         const QSize sourceSize = desktopRecording
@@ -1271,6 +1280,13 @@ void UBPodcastController::start()
             {
                 selectAudioInputDevice(input.name);
                 fallbackNotices << tr("原麦克风不可用，已切换到系统默认麦克风");
+                const QString name =
+#ifdef Q_OS_WIN
+                        systemEnabled ? UBWindowsAudioInput::defaultDeviceName(true) :
+#endif
+                        QMediaDevices::defaultAudioInput().description();
+                if (!name.isEmpty())
+                    fallbackNotices.last() += QStringLiteral("（%1）").arg(name);
             }
 #ifdef Q_OS_WIN
             const auto output = UBRecordingDeviceSelection::resolve(
@@ -1281,6 +1297,9 @@ void UBPodcastController::start()
             {
                 selectAudioOutputDevice(output.name);
                 fallbackNotices << tr("原电脑声音设备不可用，已切换到系统默认播放设备");
+                const QString name = UBWindowsAudioInput::defaultDeviceName(false);
+                if (!name.isEmpty())
+                    fallbackNotices.last() += QStringLiteral("（%1）").arg(name);
             }
 #endif
             const QString selectedInput = selectedAudioInputDevice();
@@ -1397,6 +1416,9 @@ void UBPodcastController::pause()
 {
     if (mVideoEncoder && mRecordingState == Recording && mVideoEncoder->canPause())
     {
+        // A user can pause before Qt delivers a queued scene-change signal.
+        if (mSourceScene && !mIsDesktopMode)
+            mInitialized = false;
         sendLatestPixmapToEncoder();
 
         if (mVideoEncoder->pause())
@@ -1445,7 +1467,11 @@ void UBPodcastController::stop()
         // another frame here would use wall-clock time that still includes
         // the paused interval and artificially extend the MP4 duration.
         if (!stoppedWhilePaused && mEncodingError.isEmpty())
+        {
+            if (mSourceScene && !mIsDesktopMode)
+                mInitialized = false;
             sendLatestPixmapToEncoder();
+        }
 
         setRecordingState(Stopping);
 
@@ -1532,17 +1558,29 @@ void UBPodcastController::completeRecordingRestart(const QString &workingFilePat
 
 bool UBPodcastController::eventFilter(QObject *obj, QEvent *event)
 {
-    if (mRecordingState == Recording && event->type() == QEvent::Resize)
+    if ((mRecordingState == Recording || mRecordingState == Paused)
+            && event->type() == QEvent::Resize && obj == mSourceWidget)
     {
         QResizeEvent *resizeEvent = static_cast<QResizeEvent*>(event);
         widgetSizeChanged(resizeEvent->size());
     }
 
-    if (mCameraPreview && mCameraPreview->isVisible()
-            && (event->type() == QEvent::Resize || event->type() == QEvent::Move))
-    {
-        QTimer::singleShot(0, this, &UBPodcastController::positionCameraPreview);
+    if (obj == mCameraPreview) {
+        // A floating preview must never cover the user's only Stop button.
+        if (mRecordingPalette && mRecordingPalette->isVisible()
+                && (event->type() == QEvent::Move || event->type() == QEvent::Resize)
+                && mCameraPreview->geometry().intersects(mRecordingPalette->geometry()))
+            mRecordingPalette->reveal();
+        return false;
     }
+    // Hiding the controls during a modal used to consume the only recovery
+    // request. The last dialog unblocks its owner even if focus does not move.
+    if (event->type() == QEvent::WindowUnblocked && needsRecordingControls())
+        scheduleOverlayUpdate();
+    if (event->type() == QEvent::Resize || event->type() == QEvent::Move
+            || event->type() == QEvent::Show || event->type() == QEvent::WindowStateChange
+            || event->type() == QEvent::ScreenChangeInternal)
+        scheduleOverlayUpdate();
 
     return QObject::eventFilter(obj, event);
 }
@@ -1558,19 +1596,14 @@ void UBPodcastController::activeSceneChanged()
 
     mSourceScene = UBApplication::boardController->activeScene();
 
+    if (auto* view = qobject_cast<UBBoardView*>(mSourceWidget))
+        connect(view, &UBBoardView::painted, this, &UBPodcastController::boardPainted, Qt::UniqueConnection);
     connect(mSourceScene.get(), SIGNAL(changed(const QList<QRectF>&)),
         this, SLOT(sceneChanged(const QList<QRectF> &)));
 
     mInitialized = false;
 
     startNextChapter();
-
-    UBBoardView *bv = qobject_cast<UBBoardView*>(mSourceWidget);
-    if (bv)
-    {
-        QRectF viewportRect = bv->mapToScene(bv->geometry()).boundingRect();
-        mSceneRepaintRectQueue.enqueue(viewportRect);
-    }
 
     processScenePaintEvent();
 }
@@ -1622,53 +1655,76 @@ void UBPodcastController::startNextChapter()
 }
 
 
+void UBPodcastController::queueBoardDamage(const QRectF& region)
+{
+    if (!mInitialized || region.isEmpty()) return;
+    // Coalesce the two sources of damage immediately, not on every frame.
+    if (mSceneRepaintRectQueue.isEmpty())
+        mSceneRepaintRectQueue.enqueue(region);
+    else
+        mSceneRepaintRectQueue.head() |= region;
+}
+
+void UBPodcastController::boardPainted(const QRectF& region)
+{
+    // During a move Qt can emit changed() with only the NEW item bounds.
+    // The control view also repaints vacated pixels. Use those coordinates
+    // as damage, but still render only scene content on the capture clock.
+    if (mRecordingState == Recording && mSourceScene && !mIsDesktopMode && sender() == mSourceWidget)
+        queueBoardDamage(region);
+}
+
 void UBPodcastController::sceneChanged(const QList<QRectF> & region)
 {
     if(mRecordingState != Recording)
         return;
 
-    bool shouldRepaint = (mSceneRepaintRectQueue.length() == 0);
-
     UBBoardView *bv = qobject_cast<UBBoardView *>(mSourceWidget);
-    if (bv)
+    if (bv && !mIsDesktopMode && mSourceScene)
     {
-        QRectF viewportRect = bv->mapToScene(QRect(0, 0, bv->width(), bv->height())).boundingRect();
-        foreach(const QRectF rect, region)
+        // The regular capture clock consumes changes once per output frame.
+        // A null scene update denotes an invalidation of the entire scene.
+        const QRectF viewportRect = bv->mapToScene(bv->viewport()->rect()).boundingRect();
+        for (const QRectF &rect : region)
         {
-            QRectF maxRect = rect.intersected(viewportRect);
-            mSceneRepaintRectQueue.enqueue(maxRect);
+            if (rect.isNull())
+            {
+                mInitialized = false;
+                break;
+            }
+            queueBoardDamage(rect.intersected(viewportRect));
         }
-
-        if (shouldRepaint)
-            QTimer::singleShot(1000.0 / mVideoFramesPerSecondAtStart, this, SLOT(processScenePaintEvent()));
-
     }
 }
 
 
 void UBPodcastController::processScenePaintEvent()
 {
-    if(mRecordingState != Recording)
-        return;
+    if (mRecordingState == Recording && mSourceScene && !mIsDesktopMode)
+        sendLatestPixmapToEncoder();
+}
 
-    UBBoardView *bv = qobject_cast<UBBoardView *>(mSourceWidget);
+bool UBPodcastController::refreshBoardCapture()
+{
+    auto *bv = qobject_cast<UBBoardView *>(mSourceWidget);
+    if (!bv || bv->viewport()->size().isEmpty() || mLatestCapture.isNull())
+        return false;
+    const auto scene = bv->scene();
+    if (!scene || scene != mSourceScene)
+        return false;
 
-    if(!bv)
-        return;
-
+    // QGraphicsView can scroll without changing any scene items or emitting
+    // controlViewportChanged(). Never paint a new coordinate system over pixels
+    // cached at the old origin, even on a cursor-only tick or the last frame.
+    const QTransform transform = bv->viewportTransform();
+    const QSize viewportSize = bv->viewport()->size();
     QRectF repaintRect;
 
-    if (!mInitialized)
+    if (!mInitialized || transform != mCapturedViewportTransform || viewportSize != mCapturedViewportSize)
     {
         mSceneRepaintRectQueue.clear();
-        repaintRect = bv->mapToScene(QRect(0, 0, bv->width(), bv->height())).boundingRect();
-
-        if (bv->scene()->isDarkBackground())
-            mLatestCapture.fill(Qt::black);
-        else
-            mLatestCapture.fill(Qt::white);
-
-        mInitialized = true;
+        repaintRect = bv->mapToScene(bv->viewport()->rect()).boundingRect();
+        mLatestCapture.fill(scene->isDarkBackground() ? Qt::black : Qt::white);
     }
     else
     {
@@ -1680,12 +1736,10 @@ void UBPodcastController::processScenePaintEvent()
 
     if (!repaintRect.isNull())
     {
-        std::shared_ptr<UBGraphicsScene> scene = bv->scene();
-
         QPainter p(&mLatestCapture);
 
         p.setTransform(mViewToVideoTransform);
-        p.setTransform(bv->viewportTransform(), true);
+        p.setTransform(transform, true);
 
         p.setRenderHints(QPainter::Antialiasing);
         p.setRenderHints(QPainter::SmoothPixmapTransform);
@@ -1706,8 +1760,11 @@ void UBPodcastController::processScenePaintEvent()
         scene->setRenderingContext(UBGraphicsScene::Screen);
 
         p.end();
-        sendLatestPixmapToEncoder();
+        mCapturedViewportTransform = transform;
+        mCapturedViewportSize = viewportSize;
+        mInitialized = true;
     }
+    return mInitialized;
 }
 
 
@@ -1726,6 +1783,7 @@ void UBPodcastController::applicationMainModeChanged(UBApplicationController::Ma
     mReturnToBoardAction->setVisible(false);
     if (wasDesktopMode && mRecordingPalette)
     {
+        mRecordingPalette->refreshSource();
         mRecordingPalette->setNativeOwner(UBApplication::mainWindow);
         mRecordingPalette->adjustSize();
         if (mRecordingPalette->isVisible())
@@ -1747,6 +1805,8 @@ void UBPodcastController::applicationMainModeChanged(UBApplicationController::Ma
 void UBPodcastController::applicationDesktopMode(bool displayed)
 {
     mIsDesktopMode = displayed;
+    if (mRecordingPalette)
+        mRecordingPalette->refreshSource();
     if (mDesktopPenPassthroughAction)
         mDesktopPenPassthroughAction->setVisible(displayed);
     mReturnToBoardAction->setVisible(displayed);
@@ -1759,8 +1819,6 @@ void UBPodcastController::applicationDesktopMode(bool displayed)
         // recorder as an independent, always-on-top tool window and make it
         // available immediately so recording can be started from the desktop.
         toggleRecordingPalette(true);
-        QSignalBlocker blocker(UBApplication::mainWindow->actionPodcast);
-        UBApplication::mainWindow->actionPodcast->setChecked(true);
         mRecordingPalette->adjustSize();
         positionRecordingPalette(true);
         mRecordingPalette->setNativeOwner(
@@ -2085,6 +2143,9 @@ void UBPodcastController::sendLatestPixmapToEncoder()
 {
     if (mVideoEncoder)
     {
+        if (!mIsDesktopMode && mSourceScene && !refreshBoardCapture())
+            return;
+
         // QWidget/QGraphicsScene rendering does not include the operating-system
         // cursor. Composite it onto a copy so it appears in the video without
         // leaving cursor trails in mLatestCapture.
@@ -2335,6 +2396,8 @@ void UBPodcastController::selectAudioSourceMode(AudioSourceMode mode)
 {
     if (mode >= MicrophoneOnly && mode <= NoAudio)
         UBSettings::settings()->podcastAudioSourceMode->set(static_cast<int>(mode));
+    if (mRecordingPalette)
+        mRecordingPalette->refreshSource();
 }
 
 QString UBPodcastController::selectedCameraDevice() const
@@ -2348,6 +2411,8 @@ void UBPodcastController::selectAudioInputDevice(const QString &deviceName)
     selectAudioSourceMode(audioSourceMode());
     UBSettings::settings()->podcastAudioRecordingDevice->set(
             deviceName.isEmpty() ? QStringLiteral("Default") : deviceName);
+    if (mRecordingPalette)
+        mRecordingPalette->refreshSource();
 }
 
 void UBPodcastController::selectAudioOutputDevice(const QString &deviceName)
@@ -2355,6 +2420,8 @@ void UBPodcastController::selectAudioOutputDevice(const QString &deviceName)
     selectAudioSourceMode(audioSourceMode());
     UBSettings::settings()->podcastAudioOutputDevice->set(
             deviceName.isEmpty() ? QStringLiteral("Default") : deviceName);
+    if (mRecordingPalette)
+        mRecordingPalette->refreshSource();
 }
 
 void UBPodcastController::selectCameraDevice(const QString &deviceName)
@@ -2373,9 +2440,11 @@ void UBPodcastController::selectCameraDevice(const QString &deviceName)
 
 void UBPodcastController::recordToggled(bool record)
 {
-    if ((mRecordingState == Stopped) && record)
+    if (mStarting || mApplicationIsClosing || mRecordingState == Stopping)
+        return;
+    if (mRecordingState == Stopped && record)
         start();
-    else
+    else if (mRecordingState == Recording || mRecordingState == Paused)
         stop();
 }
 
@@ -2388,14 +2457,60 @@ void UBPodcastController::pauseToggled(bool paused)
 }
 
 
+bool UBPodcastController::needsRecordingControls() const
+{
+    return mRecordingState == Recording || mRecordingState == Paused;
+}
+
+void UBPodcastController::scheduleOverlayUpdate()
+{
+    if (mApplicationIsClosing || !mRecordingPalette || mOverlayUpdatePending)
+        return;
+    mOverlayUpdatePending = true;
+    QTimer::singleShot(0, this, [this] {
+        mOverlayUpdatePending = false;
+        if (mApplicationIsClosing || !mRecordingPalette)
+            return;
+        if (!mIsDesktopMode && (!UBApplication::mainWindow->isVisible()
+                || UBApplication::mainWindow->isMinimized()))
+            return;
+        if (mCameraPreview && mCameraPreview->isVisible())
+            positionCameraPreview();
+        if (needsRecordingControls() && !QApplication::activeModalWidget()
+                && (!mRecordingPalette->isVisible() || mRecordingPalette->isMinimized()))
+            toggleRecordingPalette(true);
+        else if (!mIsDesktopMode && mRecordingPalette->isVisible())
+            positionRecordingPalette(false);
+    });
+}
+
 void UBPodcastController::toggleRecordingPalette(bool visible)
 {
+    if (mApplicationIsClosing)
+        return;
+    // The toolbar switches visibility, not the encoder. While busy it must
+    // recall the controls rather than take away the only Stop button.
+    visible = visible || mRecordingState != Stopped || mStarting;
+    UBApplication::mainWindow->actionPodcast->setChecked(visible);
+    if (!visible && !mRecordingPalette)
+        return;
     if(!mRecordingPalette)
     {
         // A parentless UBFloatingPalette is a frameless, always-on-top tool
         // window.  This is intentional: the main window is hidden while the
         // desktop annotation layer is active.
         mRecordingPalette = new UBPodcastRecordingPalette(0);
+        UBApplication::mainWindow->installEventFilter(this);
+        connect(mRecordingPalette, &UBFloatingPalette::moving, mRecordingPalette, [this] {
+            if (!mIsDesktopMode) {
+                mBoardPaletteMoved = true;
+                mBoardPaletteOffset = UBApplication::boardController->controlView()
+                        ->mapFromGlobal(mRecordingPalette->pos());
+                positionRecordingPalette(false);
+            }
+        });
+        connect(UBApplication::boardController->controlView(), &UBBoardView::resized,
+                this, &UBPodcastController::scheduleOverlayUpdate);
 
         // The palette is top-level and therefore is not owned by the main
         // window.  Delete it while the main-window actions it references are
@@ -2415,12 +2530,6 @@ void UBPodcastController::toggleRecordingPalette(bool visible)
         mRecordingPalette->setCustomPosition(true);
         positionRecordingPalette(mIsDesktopMode);
 
-        connect(UBApplication::mainWindow->actionPodcastRecord, SIGNAL(triggered(bool))
-             , this, SLOT(recordToggled(bool)));
-
-        connect(UBApplication::mainWindow->actionPodcastPause, SIGNAL(toggled(bool))
-             , this, SLOT(pauseToggled(bool)));
-
         connect(this, SIGNAL(recordingStateChanged(UBPodcastController::RecordingState))
                 , mRecordingPalette, SLOT(recordingStateChanged(UBPodcastController::RecordingState)));
         connect(this, SIGNAL(recordingProgressChanged(qint64))
@@ -2430,12 +2539,33 @@ void UBPodcastController::toggleRecordingPalette(bool visible)
         connect(mRecordingPalette, &UBPodcastRecordingPalette::restartRequested,
                 this, &UBPodcastController::restart);
         connect(mRecordingPalette, &UBPodcastRecordingPalette::visibilityChanged,
-                this, [this] { updateRecordingAreaIndicator(); });
+                this, [this](bool shown) {
+            if (mApplicationIsClosing) return;
+            if (!shown && needsRecordingControls())
+                scheduleOverlayUpdate();
+            else if (mRecordingState == Stopped && !UBApplication::mainWindow->isMinimized())
+                UBApplication::mainWindow->actionPodcast->setChecked(shown);
+            updateRecordingAreaIndicator();
+        });
     }
 
-    mRecordingPalette->setVisible(visible);
-    if (visible)
-        mRecordingPalette->raise();
+    if (visible) {
+        if (!mIsDesktopMode)
+            positionRecordingPalette(false);
+        else {
+            auto *screen = QGuiApplication::screenAt(mRecordingPalette->geometry().center());
+            if (!screen || !screen->availableGeometry().contains(mRecordingPalette->geometry()))
+                positionRecordingPalette(true);
+        }
+        mRecordingPalette->reveal();
+    } else {
+        // This branch is only reached for an explicit idle dismissal.
+        // Temporary hides, saving, pausing and switching windows leave the
+        // preview attached. Never leave an idle camera without its switch.
+        if (mCameraPreview)
+            cameraToggled(false);
+        mRecordingPalette->hide();
+    }
     updateRecordingAreaIndicator();
 }
 
@@ -2479,9 +2609,32 @@ void UBPodcastController::positionRecordingPalette(bool desktopMode)
     }
 
     QWidget *controlView = UBApplication::boardController->controlView();
-    const int left = controlView->width() * 0.75 - mRecordingPalette->width() / 2;
-    const int top = controlView->height() - mRecordingPalette->height() - UBSettings::boardMargin;
-    mRecordingPalette->move(controlView->mapToGlobal(QPoint(left, top)));
+    // Leave the bottom-right zoom hot spot and the page controls usable even
+    // when the window has less than one palette width beside the page count.
+    const int width = mRecordingPalette->width();
+    const int margin = 16;
+    const int rightmost = controlView->width() - width - 108;
+    const int afterPages = controlView->width() / 2 + 148;
+    const bool oneRow = afterPages <= rightmost;
+    const int left = oneRow ? qBound(afterPages, controlView->width() * 3 / 4 - width / 2, rightmost)
+                            : qMax(0, controlView->width() - width - margin);
+    const int top = qMax(0, controlView->height() - mRecordingPalette->height() -
+            (oneRow ? margin : (controlView->width() < 512 ? 132 : 76)));
+    const QRect board(controlView->mapToGlobal(QPoint()), controlView->size());
+    QRect safe = board;
+    QScreen *screen = QGuiApplication::screenAt(board.center());
+    if (!screen) screen = controlView->screen();
+    if (screen) {
+        const auto available = screen->availableGeometry();
+        safe &= available;
+        if (safe.width() < width || safe.height() < mRecordingPalette->height())
+            safe = available;
+    }
+    const auto requested = board.topLeft() + (mBoardPaletteMoved ? mBoardPaletteOffset : QPoint(left, top));
+    const int maxX = qMax(safe.left(), safe.right() - width + 1);
+    const int maxY = qMax(safe.top(), safe.bottom() - mRecordingPalette->height() + 1);
+    mRecordingPalette->move(qBound(safe.left(), requested.x(), maxX),
+                            qBound(safe.top(), requested.y(), maxY));
 }
 
 
@@ -2491,6 +2644,10 @@ void UBPodcastController::setRecordingState(RecordingState pRecordingState)
     {
         mRecordingState = pRecordingState;
         emit recordingStateChanged(mRecordingState);
+        if (!mApplicationIsClosing && (needsRecordingControls()
+                || (mRecordingState == Stopped && mRecordingPalette
+                    && UBApplication::mainWindow->actionPodcast->isChecked())))
+            toggleRecordingPalette(true);
         updateCleanScreenRecording();
         updateRecordingAreaIndicator();
     }
@@ -2645,6 +2802,19 @@ QRect UBPodcastController::cameraPreviewSourceRect() const
             ? UBApplication::mainWindow->geometry() : QRect();
 }
 
+int UBPodcastController::cameraWidthPercent() const
+{
+    return qBound(8, UBSettings::settings()->value(QStringLiteral("Podcast/CameraWidthPercent"), 16).toInt(), 65);
+}
+
+void UBPodcastController::setCameraWidthPercent(int percent)
+{
+    percent = qBound(8, percent, 65);
+    UBSettings::settings()->setValue(QStringLiteral("Podcast/CameraWidthPercent"), percent);
+    if (mCameraPreview)
+        mCameraPreview->setWidthPercent(percent);
+}
+
 void UBPodcastController::positionCameraPreview()
 {
     if (!mCameraPreview)
@@ -2655,26 +2825,7 @@ void UBPodcastController::positionCameraPreview()
         return;
 
     mCameraPreview->setInteractionBounds(sourceRect);
-
-    // Once the presenter has moved or resized the preview, preserve that
-    // choice. setInteractionBounds() still keeps it inside the recorded area.
-    if (mCameraPreview->hasUserAdjustedGeometry())
-        return;
-
-    const int previewWidth = qBound(180,
-            qRound(sourceRect.width() * 0.14), 280);
-    const int previewHeight = qRound(previewWidth * 0.625);
-    const int margin = qBound(16, sourceRect.width() / 80, 28);
-
-    const QSize desiredSize(previewWidth, previewHeight);
-    const QPoint desiredPosition(sourceRect.right() - previewWidth - margin + 1,
-            sourceRect.top() + margin);
-    if (mCameraPreview->size() != desiredSize)
-        mCameraPreview->resize(desiredSize);
-    if (mCameraPreview->pos() != desiredPosition)
-        mCameraPreview->move(desiredPosition);
 }
-
 void UBPodcastController::cameraToggled(bool enabled)
 {
     if (!mRecordingPalette)
@@ -2683,6 +2834,11 @@ void UBPodcastController::cameraToggled(bool enabled)
     if (!mCameraPreview)
     {
         mCameraPreview = new UBCameraPreviewWindow(nullptr);
+        mCameraPreview->installEventFilter(this);
+        mCameraPreview->setWidthPercent(cameraWidthPercent());
+        connect(mCameraPreview, &UBCameraPreviewWindow::widthPercentChanged, this, [](int percent) {
+            UBSettings::settings()->setValue(QStringLiteral("Podcast/CameraWidthPercent"), percent);
+        });
         connect(mCameraPreview, &UBCameraPreviewWindow::cameraUnavailable,
                 this, [this](const QString &message) {
             if (mRecordingPalette)
@@ -2695,6 +2851,7 @@ void UBPodcastController::cameraToggled(bool enabled)
     if (!enabled)
     {
         mCameraPreview->stopCamera();
+        mRecordingPalette->setCameraChecked(false);
         return;
     }
 
@@ -2703,14 +2860,17 @@ void UBPodcastController::cameraToggled(bool enabled)
             selectedDevice == QStringLiteral("Default")
                     ? QString() : selectedDevice);
     positionCameraPreview();
-    if (!mCameraPreview->startCamera())
-        mRecordingPalette->setCameraChecked(false);
+    const bool started = mCameraPreview->startCamera();
+    mRecordingPalette->setCameraChecked(started);
+    if (started && mRecordingPalette->isVisible())
+        mRecordingPalette->reveal();
 }
 
 void UBPodcastController::compositeCameraPreview(QImage &frame)
 {
-    if (mIsDesktopMode && mDesktopCaptureMode == FullScreenCapture)
-        return; // Pure desktop capture never adds an avatar to the recording.
+    // Full-screen capture excludes the native preview HWND along with the
+    // controls. Add only its live image to this frame, never to mLatestCapture:
+    // moving or turning off the camera must reveal the clean desktop underneath.
     if (!mCameraPreview || !mCameraPreview->isVisible()
             || !mCameraPreview->hasFrame() || frame.isNull())
     {
@@ -2727,17 +2887,11 @@ void UBPodcastController::compositeCameraPreview(QImage &frame)
 
     const QRect previewInSource = previewGlobalRect.translated(
             -sourceRect.topLeft());
-    const QImage preview = mCameraPreview->renderedPreview();
-    if (preview.isNull())
-        return;
-
     QPainter painter(&frame);
-    painter.setRenderHint(QPainter::Antialiasing, true);
-    painter.setRenderHint(QPainter::SmoothPixmapTransform, true);
     painter.setTransform(mViewToVideoTransform);
-    painter.drawImage(previewInSource, preview);
+    painter.setClipRect(QRectF(QPointF(), sourceRect.size()));
+    mCameraPreview->paintFrame(painter, previewInSource);
 }
-
 QList<QAction*> UBPodcastController::desktopCaptureModeActions()
 {
     if (mDesktopCaptureModeActions.isEmpty())
@@ -2779,9 +2933,20 @@ void UBPodcastController::desktopCaptureModeTriggered(QAction *action)
             static_cast<DesktopCaptureMode>(action->data().toInt()));
 }
 
+QString UBPodcastController::captureSourceLabel() const
+{
+    if (!mIsDesktopMode)
+        return QStringLiteral("白板");
+    if (mDesktopCaptureMode == ApplicationWindowCapture)
+        return QStringLiteral("窗口");
+    return mDesktopCaptureMode == AreaCapture ? QStringLiteral("选区") : QStringLiteral("全屏");
+}
+
 void UBPodcastController::setDesktopCaptureMode(DesktopCaptureMode mode)
 {
     mDesktopCaptureMode = mode;
+    if (mRecordingPalette)
+        mRecordingPalette->refreshSource();
     mDesktopCapturePrepared = false;
 
     updateRecordingAreaIndicator();

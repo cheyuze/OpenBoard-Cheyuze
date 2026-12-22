@@ -65,7 +65,17 @@ XPDFRenderer::XPDFRenderer(const QString &filename, bool importingFile)
     // The narrow Poppler constructor opens Windows paths using the current
     // ANSI code page. Preserve Chinese/non-ANSI directory and file names by
     // using its native UTF-16 filename overload instead.
-    std::wstring nativeFilename = QDir::toNativeSeparators(filename).toStdWString();
+    // Qt handles long paths itself; Poppler's Windows file opener needs an
+    // absolute extended-length name, including the special UNC spelling.
+    QString path = QDir::toNativeSeparators(QFileInfo(filename).absoluteFilePath());
+    if (path.size() >= 260 && !path.startsWith(QStringLiteral("\\\\?\\")) &&
+        !path.startsWith(QStringLiteral("\\\\.\\")))
+    {
+        path = path.startsWith(QStringLiteral("\\\\"))
+                ? QStringLiteral("\\\\?\\UNC\\") + path.mid(2)
+                : QStringLiteral("\\\\?\\") + path;
+    }
+    std::wstring nativeFilename = path.toStdWString();
     mDocument = new PDFDoc(nativeFilename.data(), static_cast<int>(nativeFilename.size()));
 #elif POPPLER_VERSION_MAJOR > 25 || (POPPLER_VERSION_MAJOR == 25 && POPPLER_VERSION_MINOR >= 12)
     mDocument = new PDFDoc(std::make_unique<GooString>(static_cast<std::string_view>(filename.toLocal8Bit())));
@@ -75,11 +85,11 @@ XPDFRenderer::XPDFRenderer(const QString &filename, bool importingFile)
     mDocument = new PDFDoc(new GooString(filename.toLocal8Bit()), 0, 0, 0); // the filename GString is deleted on PDFDoc desctruction
 #endif
 
+    // Failed loads also own a PDFDoc and release it in the destructor.
+    sInstancesCount.ref();
     if (isValid())
     {
         initPDFZoomData();
-
-        sInstancesCount.ref();
         connect(&m_cacheThread, SIGNAL(finished()), this, SLOT(OnThreadFinished()));
     }
     else
@@ -207,7 +217,7 @@ QSizeF XPDFRenderer::pageSizeF(int pageNumber) const
 
 int XPDFRenderer::pageRotation(int pageNumber) const
 {
-    if (mDocument)
+    if (pageNumber > 0 && pageNumber <= pageCount())
         return  mDocument->getPageRotate(pageNumber);
     else
         return 0;
@@ -218,7 +228,7 @@ QSizeF XPDFRenderer::pointSizeF(int pageNumber) const
     qreal cropWidth = 0;
     qreal cropHeight = 0;
 
-    if (isValid())
+    if (pageNumber > 0 && pageNumber <= pageCount())
     {
         int rotate = mDocument->getPageRotate(pageNumber);
 
@@ -289,7 +299,7 @@ void XPDFRenderer::render(QPainter *p, int pageNumber, bool const cacheAllowed, 
 {
     //qDebug() << "render enter";
     Q_UNUSED(bounds);
-    if (isValid())
+    if (pageNumber > 0 && pageNumber <= pageCount())
     {
         if (m_perPagepdfZoomCache.contains(pageNumber) && m_perPagepdfZoomCache[pageNumber].size() > 0 && cacheAllowed)
         {

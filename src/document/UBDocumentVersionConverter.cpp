@@ -30,6 +30,8 @@
 
 #include "document/UBDocumentProxy.h"
 #include "document/UBDocumentToc.h"
+#include "adaptors/UBSvgSubsetAdaptor.h"
+#include <QXmlStreamReader>
 
 #include "gui/UBMainWindow.h"
 
@@ -87,6 +89,21 @@ UBDocumentVersionConverter::ConversionResult UBDocumentVersionConverter::convert
     {
         qDebug() << "unable to load TOC from" << mProxy->persistencePath();
         return FAILED;
+    }
+
+    // Do not rename files or remove the original table of contents when a
+    // newer-format document was only partially saved.
+    for (int index = 0; index < toc.pageCount(); ++index)
+    {
+        QXmlStreamReader input(UBSvgSubsetAdaptor::loadSceneAsText(mProxy, toc.pageId(index)));
+        const bool svgRoot = input.readNextStartElement() && input.name() == QStringLiteral("svg");
+        while (!input.atEnd())
+            input.readNext();
+        if (!svgRoot || input.hasError())
+        {
+            UBApplication::showMessage(QStringLiteral("第 %1 页缺失或损坏，未转换原文档。").arg(index + 1));
+            return FAILED;
+        }
     }
 
     QApplication::setOverrideCursor(Qt::WaitCursor);
@@ -177,6 +194,8 @@ void UBDocumentVersionConverter::copyAssets(const UBDocumentToc& toc) const
         {
             // load scene and find image items
             const auto scene = UBPersistenceManager::persistenceManager()->loadDocumentScene(mProxy, index, false);
+            if (!scene)
+                continue;
             const auto items = scene->items();
 
             for (const auto item : items)

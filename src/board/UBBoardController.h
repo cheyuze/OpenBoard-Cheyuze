@@ -184,6 +184,10 @@ class UBBoardController : public UBDocumentContainer
         void ClearUndoStack();
         std::shared_ptr<UBGraphicsScene> setActiveDocumentScene(std::shared_ptr<UBDocumentProxy> pDocumentProxy, int pSceneIndex = 0, bool forceReload = false, bool onImport = false);
         std::shared_ptr<UBGraphicsScene> setActiveDocumentScene(int pSceneIndex);
+        // Recover for user navigation only. Edits must always address the exact page.
+        enum class PageSearch { Either, Forward, Backward };
+        bool openReadablePage(const std::shared_ptr<UBDocumentProxy>& document, int requested,
+                              PageSearch search = PageSearch::Either);
 
         void duplicateScene(int index);
         UBGraphicsItem *duplicateItem(UBItem *item);
@@ -290,7 +294,10 @@ class UBBoardController : public UBDocumentContainer
         void refreshPenVisuals();
         void updateActionStates();
         void updateSystemScaleFactor();
-        void setupZoomControl();
+        QAction* setupZoomControl();
+        void fitAllContent();
+        bool eventFilter(QObject* watched, QEvent* event) override;
+        void revealZoom(bool hovering = false);
         void positionZoomControl();
         void updateZoomControl(qreal zoomFactor);
         void setZoomPercentage(int percentage);
@@ -313,6 +320,16 @@ class UBBoardController : public UBDocumentContainer
     private:
         void initBackgroundGridSize();
         void refreshUndoRedoViews();
+        struct PageHistory {
+            std::shared_ptr<UBGraphicsScene> scene;
+            QPointer<QUndoStack> stack;
+            qint64 bytes = 0;
+        };
+        QList<PageHistory> mPageHistories;
+        void activatePageHistory(const std::shared_ptr<UBGraphicsScene>& target, bool reset);
+        void releaseHistory(QUndoStack* stack, UBGraphicsScene* scene);
+        void discardInactiveHistory(int index);
+        qint64 estimateHistorySize(const QUndoStack* stack);
         void updatePageSizeState();
         int autosaveTimeoutFromSettings() const;
 
@@ -330,10 +347,10 @@ class UBBoardController : public UBDocumentContainer
         QWidget *mControlContainer;
         QHBoxLayout *mControlLayout;
         QFrame *mZoomControl;
-        QSlider *mZoomSlider;
         QLabel *mZoomLabel;
-        QToolButton *mZoomOutButton;
-        QToolButton *mZoomInButton;
+        QTimer *mZoomHideTimer = nullptr;
+        QMenu *mZoomMenu = nullptr;
+        bool mZoomHovered = false;
         QFrame *mPageNavigationControl;
         QLabel *mPageNavigationLabel;
         QToolButton *mPreviousPageButton;

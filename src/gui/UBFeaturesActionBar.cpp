@@ -31,6 +31,7 @@
 #include "UBFeaturesActionBar.h"
 #include "core/memcheck.h"
 #include "gui/UBFeaturesWidget.h"
+#include "gui/UBUiTheme.h"
 
 UBFeaturesActionBar::UBFeaturesActionBar( UBFeaturesController *controller, QWidget* parent, const char* name ) : QWidget (parent)
     , featuresController(controller)
@@ -60,22 +61,30 @@ UBFeaturesActionBar::UBFeaturesActionBar( UBFeaturesController *controller, QWid
 
     mButtonGroup = new QButtonGroup(this);
     mSearchBar = new QLineEdit(this);
-    mSearchBar->setStyleSheet(QString("background-color:white; color: #202936; border: 1px solid #cbd6e5; border-radius: 8px; padding: 5px;"));
+    mSearchBar->setPlaceholderText(QStringLiteral("搜索资源"));
+    mSearchBar->setAccessibleName(mSearchBar->placeholderText());
+    mSearchBar->setClearButtonEnabled(true);
+    mSearchBar->setMinimumWidth(64);
+    mSearchBar->setStyleSheet(QStringLiteral(
+        "QLineEdit {background: #f7f9fc; color: #202936; font-size: 12px; border: 1px solid #dbe2eb;"
+        "border-radius: 7px; padding: 5px 6px;} QLineEdit:focus {background: white; border-color: #2563eb;}"));
 
     mLayout = new QHBoxLayout();
+    mLayout->setContentsMargins(5, 4, 5, 4);
+    mLayout->setSpacing(2);
     setLayout(mLayout);
 
     setMaximumHeight(ACTIONBAR_HEIGHT);
 
     // Create the actions
-    mpAddToFavoritesAction = new QAction(QPixmap(":/images/addToFavorites.png"), tr("Add to favorites"), this);
-    mpRemoveFromFavoritesAction = new QAction(QPixmap(":/images/removeFromFavorites.png"), tr("Remove from favorites"), this);
-    mpSocialAction = new QAction(QIcon(":/images/libpalette/social.png"), tr("Share"), this);
-    mpSearchAction = new QAction(QIcon(":/images/libpalette/miniSearch.png"), tr("Search"), this);
-    mpRescanModelAction = new QAction(QIcon(":/images/cursors/rotate.png"), tr("Rescan file system"), this);
-    mpDeleteAction = new QAction(QIcon(":/images/libpalette/miniTrash.png"), tr("Delete"), this);
-    mpCloseAction = new QAction(QIcon(":/images/close.svg"), tr("Back to folder"), this);
-    mpNewFolderAction = new QAction(QIcon(":/images/libpalette/miniNewFolder.png"), tr("Create new folder"), this);
+    mpAddToFavoritesAction = new QAction(UBUiTheme::icon("star"), tr("Add to favorites"), this);
+    mpRemoveFromFavoritesAction = new QAction(UBUiTheme::icon("unstar"), tr("Remove from favorites"), this);
+    mpSocialAction = new QAction(UBUiTheme::icon("export"), tr("Share"), this);
+    mpSearchAction = new QAction(UBUiTheme::icon("search"), tr("Search"), this);
+    mpRescanModelAction = new QAction(UBUiTheme::icon("rotate"), tr("Rescan file system"), this);
+    mpDeleteAction = new QAction(UBUiTheme::icon("trash"), tr("Delete"), this);
+    mpCloseAction = new QAction(UBUiTheme::icon("close"), tr("Back to folder"), this);
+    mpNewFolderAction = new QAction(UBUiTheme::icon("folderadd"), tr("Create new folder"), this);
 
     // Create the buttons
     mpAddToFavoritesBtn = new UBActionButton(this, mpAddToFavoritesAction);
@@ -136,6 +145,10 @@ void UBFeaturesActionBar::setCurrentState( UBFeaturesActionBarState state )
 
 void UBFeaturesActionBar::updateButtons(UBFeature feature)
 {
+    const auto &folder = featuresController->getCurrentElement();
+    mpNewFolderBtn->setVisible(currentState == IN_FOLDER && !folder.isBuiltIn());
+    mpDeleteBtn->setVisible((currentState == IN_FOLDER || currentState == IN_TRASH)
+                            && !feature.isBuiltIn() && !folder.isBuiltIn());
     if (!feature.isFolder())
     {
         QString featureFullPath = feature.getFullPath().toString();
@@ -192,9 +205,9 @@ void UBFeaturesActionBar::setButtons()
         mpRemoveFromFavoritesBtn->hide();
         mpSocialBtn->hide();
         mSearchBar->show();
-        mpDeleteBtn->show();
+        mpDeleteBtn->hide();
         mpCloseBtn->hide();
-        mpNewFolderBtn->show();
+        mpNewFolderBtn->hide();
         mpNewFolderBtn->setEnabled(false);
         mpDeleteBtn->setEnabled(false);
         break;
@@ -329,7 +342,8 @@ UBActionButton::UBActionButton(QWidget *parent, QAction* action, const char *nam
     setObjectName(name);
     addAction(action);
     setDefaultAction(action);
-    setIconSize(QSize(BUTTON_SIZE, BUTTON_SIZE));
+    setIconSize(QSize(18, 18));
+    setMinimumSize(28, 28);
     setToolButtonStyle(Qt::ToolButtonIconOnly);
     setStyleSheet(QString("QToolButton {color: #526174; background: transparent; border: 1px solid transparent; border-radius: 7px; padding: 3px;} QToolButton:hover {color: #1d4ed8; background: #eaf1ff;} QToolButton:checked {color: #1d4ed8; background: #eaf1ff; border-color: #9cbbfb;}"));
     setFocusPolicy(Qt::NoFocus);

@@ -66,26 +66,9 @@ class UBDocumentProxy
         QString groupName() const;
         QDateTime documentDate();
 
-        //For display purposes
-        QString documentDateLittleEndian()
-        {
-            if (mDocumentDateLittleEndian.isEmpty())
-            {
-                mDocumentDateLittleEndian = UBStringUtils::toLittleEndian(documentDate());
-            }
-
-            return mDocumentDateLittleEndian;
-        }
-
-        QString documentUpdatedAtLittleEndian()
-        {
-            if (mDocumentUpdatedAtLittleEndian.isEmpty())
-            {
-                mDocumentUpdatedAtLittleEndian = UBStringUtils::toLittleEndian(lastUpdate());
-            }
-
-            return mDocumentUpdatedAtLittleEndian;
-        }
+        // Do not cache “today” across midnight or a system time-zone change.
+        QString documentDateLittleEndian() { return UBStringUtils::toLittleEndian(documentDate()); }
+        QString documentUpdatedAtLittleEndian() { return UBStringUtils::toLittleEndian(lastUpdate()); }
 
         QDateTime lastUpdate();
 
@@ -126,8 +109,6 @@ class UBDocumentProxy
 
         QString mPersistencePath;
 
-        QString mDocumentDateLittleEndian;
-        QString mDocumentUpdatedAtLittleEndian;
 
         QMap<QString, QVariant> mMetaDatas;
 

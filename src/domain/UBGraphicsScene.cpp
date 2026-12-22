@@ -622,7 +622,8 @@ UBGraphicsScene::UBGraphicsScene(std::shared_ptr<UBDocumentProxy> document, bool
 
 //    Just for debug. Do not delete please
 //    connect(this, SIGNAL(selectionChanged()), this, SLOT(selectionChangedProcessing()));
-    connect(UBApplication::undoStack.data(), SIGNAL(indexChanged(int)), this, SLOT(updateSelectionFrameWrapper(int)));
+    // The board binds only the active page to its stack. Prefetched pages
+    // must not listen to selection changes on another page.
     connect(UBDrawingController::drawingController(), SIGNAL(stylusToolChanged(int,int)), this, SLOT(stylusToolChanged(int,int)));
     connect(UBDrawingController::drawingController(),
             &UBDrawingController::lineGeometryModeChanged, this,
@@ -645,11 +646,6 @@ UBGraphicsScene::~UBGraphicsScene()
 
     if (mZLayerController)
         delete mZLayerController;
-
-    if (mGraphicsCache)
-    {
-        delete mGraphicsCache;
-    }
 }
 
 void UBGraphicsScene::selectionChangedProcessing()
@@ -939,37 +935,35 @@ bool UBGraphicsScene::inputDeviceMove(const QPointF& scenePos, const qreal& pres
 
                 mDistanceFromLastStrokePoint += distance;
 
+                // Submit the finished part and the moving tip together. Painting
+                // between these two changes can expose a partially built stroke.
+                QRectF previewDirtyRect;
                 if (mDistanceFromLastStrokePoint > MIN_DISTANCE) {
-                    QList<QPair<QPointF, qreal> > newPoints = mCurrentStroke->addPoint(scenePos, width, interpolate);
-                    if (newPoints.length() > 1)
-                        drawCurve(newPoints);
-
+                    const auto newPoints = mCurrentStroke->addPoint(scenePos, width, interpolate);
+                    if (newPoints.size() > 1) {
+                        auto *part = curveToPolygonItem(newPoints);
+                        addPolygonItemToCurrentStroke(part, false);
+                        previewDirtyRect = part->sceneBoundingRect();
+                        mPreviousPoint = newPoints.constLast().first;
+                        mPreviousWidth = newPoints.constLast().second;
+                    }
                     mDistanceFromLastStrokePoint = 0;
                 }
 
-                if (interpolate) {
-                    // Bezier curves aren't drawn all the way to the scenePos (they stop halfway between the previous and
-                    // current scenePos), so we add a line from the last drawn position in the stroke and the
-                    // scenePos, to make the drawing feel more responsive. This line is then deleted if a new segment is
-                    // added to the stroke. (Or it is added to the stroke when we stop drawing)
-
-                    QRectF previewDirtyRect;
+                if (interpolate && !mCurrentStroke->points().isEmpty()) {
+                    // The smoothed curve ends halfway to the latest sample.
+                    // Keep the short line to the pointer in the same damage region.
                     if (mTempPolygon) {
-                        previewDirtyRect = mTempPolygon->sceneBoundingRect();
+                        previewDirtyRect |= mTempPolygon->sceneBoundingRect();
                         removeItem(mTempPolygon);
-                        mTempPolygon = NULL;
+                        UBCoreGraphicsScene::deleteItem(mTempPolygon);
                     }
-
-                    if (!mCurrentStroke->points().empty())
-                    {
-                        QPointF lastDrawnPoint = mCurrentStroke->points().last().first;
-
-                        mTempPolygon = lineToPolygonItem(QLineF(lastDrawnPoint, scenePos), mPreviousWidth, width);
-                        addItem(mTempPolygon);
-                        previewDirtyRect = previewDirtyRect.united(mTempPolygon->sceneBoundingRect());
-                        repaintStrokePreview(previewDirtyRect);
-                    }
+                    const auto tip = mCurrentStroke->points().constLast();
+                    mTempPolygon = lineToPolygonItem(QLineF(tip.first, scenePos), tip.second, width);
+                    addItem(mTempPolygon);
+                    previewDirtyRect |= mTempPolygon->sceneBoundingRect();
                 }
+                repaintStrokePreview(previewDirtyRect);
             }
         }
         else if (currentTool == UBStylusTool::Eraser)
@@ -1042,10 +1036,15 @@ bool UBGraphicsScene::inputDeviceRelease(int tool, Qt::KeyboardModifiers modifie
         }
         else if (mCurrentStroke){
             if (mTempPolygon) {
-                UBGraphicsPolygonItem * poly = dynamic_cast<UBGraphicsPolygonItem*>(mTempPolygon->deepCopy());
-                removeItem(mTempPolygon);
-                mTempPolygon = NULL;
-                addPolygonItemToCurrentStroke(poly);
+                auto *tip = mTempPolygon;
+                mTempPolygon = nullptr;
+                // Include the rendered endpoint in the point list too. Otherwise
+                // simplification rebuilds only up to the last Bezier midpoint.
+                const QPointF end = tip->originalLine().p2();
+                if (mCurrentStroke->points().constLast().first != end)
+                    mCurrentStroke->addPoint(end, tip->originalWidth(), false);
+                removeItem(tip);
+                addPolygonItemToCurrentStroke(tip);
             }
 
             // replace the stroke by a simplified version of it
@@ -1282,6 +1281,7 @@ void UBGraphicsScene::moveTo(const QPointF &pPoint)
 {
     mPreviousPoint = pPoint;
     mPreviousWidth = -1.0;
+    mDistanceFromLastStrokePoint = 0;
     mPreviousPolygonItems.clear();
     mArcPolygonItem = 0;
     mDrawWithCompass = false;
@@ -2160,8 +2160,7 @@ void UBGraphicsScene::repaintStrokePreview(const QRectF& sceneRect)
     // the ink follows the pointer without forcing a costly full-screen redraw.
     QRect dirtyRect = view->mapFromScene(sceneRect).boundingRect().adjusted(-4, -4, 4, 4);
     dirtyRect = dirtyRect.intersected(view->viewport()->rect());
-    if (!dirtyRect.isEmpty())
-        view->viewport()->repaint(dirtyRect);
+    view->repaintInk(dirtyRect);
 }
 
 void UBGraphicsScene::eraseLineTo(const QPointF &pEndPoint, const qreal &pWidth)
@@ -2684,8 +2683,7 @@ void UBGraphicsScene::clearContent(clearCase pCase)
     // force refresh, QT is a bit lazy and take a lot of time (nb item ^2 ?) to trigger repaint
     update(sceneRect());
 
-    if (mUndoRedoStackEnabled) { //should be deleted after scene own undo stack implemented
-
+    if (mUndoRedoStackEnabled && !removedItems.isEmpty()) {
         UBGraphicsItemUndoCommand* uc = new UBGraphicsItemUndoCommand(shared_from_this(), removedItems, QSet<QGraphicsItem*>(), groupsMap);
         UBApplication::undoStack->push(uc);
     }
@@ -3154,7 +3152,9 @@ void UBGraphicsScene::addItem(QGraphicsItem* item)
     else
         notifyZChanged(item, item->zValue());
 
-    if (!mTools.contains(item))
+    // The selection frame is created lazily on stack changes, even on undo
+    // of the last stroke. It is a helper, not a new piece of page content.
+    if (item != mSelectionFrame && !mTools.contains(item))
     {
         ++mItemCount;
         setModified(true);
@@ -3192,7 +3192,7 @@ void UBGraphicsScene::removeItem(QGraphicsItem* item)
     UBCoreGraphicsScene::removeItem(item);
     UBApplication::boardController->freezeW3CWidget(item, true);
 
-    if (!mTools.contains(item))
+    if (item != mSelectionFrame && !mTools.contains(item))
     {
         --mItemCount;
         setModified(true);
@@ -3245,8 +3245,14 @@ QRectF UBGraphicsScene::annotationsBoundingRect() const
     QRectF boundingRect;
 
     foreach (QGraphicsItem *item, items()) {
-        if (!mTools.contains(rootItem(item)))
-            boundingRect |= item->sceneBoundingRect();
+        auto* root = rootItem(item);
+        if (!item->isVisible() || mTools.contains(root)
+                || root->data(UBGraphicsItemData::ItemLayerType).toInt() >= UBItemLayerType::Tool
+                || item->data(UBGraphicsItemData::ItemLayerType).toInt() >= UBItemLayerType::Tool)
+            continue;
+        const auto bounds = item->sceneBoundingRect();
+        if (bounds.isValid() && qIsFinite(bounds.width()) && qIsFinite(bounds.height()))
+            boundingRect |= bounds;
     }
 
     return boundingRect;
@@ -3409,6 +3415,7 @@ void UBGraphicsScene::addRuler(QPointF center)
     addItem(ruler);
 
     ruler->setVisible(true);
+    setModified(true);
 }
 
 void UBGraphicsScene::addAxes(QPointF center)
@@ -3440,6 +3447,7 @@ void UBGraphicsScene::addProtractor(QPointF center)
     protractor->moveBy(center.x() - itemSceneCenter.x(), center.y() - itemSceneCenter.y());
 
     protractor->setVisible(true);
+    setModified(true);
 }
 
 void UBGraphicsScene::addTriangle(QPointF center)
@@ -3457,6 +3465,7 @@ void UBGraphicsScene::addTriangle(QPointF center)
     triangle->moveBy(center.x() - itemSceneCenter.x(), center.y() - itemSceneCenter.y());
 
     triangle->setVisible(true);
+    setModified(true);
 }
 
 void UBGraphicsScene::addMagnifier(UBMagnifierParams params)
@@ -3641,6 +3650,7 @@ void UBGraphicsScene::addCompass(QPointF center)
     compass->setData(UBGraphicsItemData::ItemLayerType, QVariant(UBItemLayerType::Tool));
 
     compass->setVisible(true);
+    setModified(true);
 }
 
 void UBGraphicsScene::addCache()
@@ -3654,6 +3664,7 @@ void UBGraphicsScene::addCache()
 
         cache->setVisible(true);
         cache->setSelected(true);
+        setModified(true);
         UBApplication::boardController->notifyCache(true);
         UBApplication::boardController->notifyPageChanged();
     }
@@ -3664,6 +3675,10 @@ UBGraphicsCache* UBGraphicsScene::graphicsCache()
     if (!mGraphicsCache)
     {
         mGraphicsCache = new UBGraphicsCache;
+        // The spotlight is reused even after being removed from the board.
+        // The scene's deletion set owns it exactly once, including during
+        // deserialization before addItem() and while temporarily detached.
+        addItemToDeletion(mGraphicsCache);
     }
 
     return mGraphicsCache;
@@ -4063,7 +4078,7 @@ QGraphicsItem* UBGraphicsScene::rootItem(QGraphicsItem* item) const
 void UBGraphicsScene::drawItems (QPainter * painter, int numItems,
         QGraphicsItem * items[], const QStyleOptionGraphicsItem options[], QWidget * widget)
 {
-    if (mRenderingContext == NonScreen || mRenderingContext == PdfExport)
+    if (mRenderingContext == NonScreen || mRenderingContext == PdfExport || mRenderingContext == Overview)
     {
         int count = 0;
 
@@ -4081,7 +4096,7 @@ void UBGraphicsScene::drawItems (QPainter * painter, int numItems,
             if (!mTools.contains(root) && !editorControl && !isPolygonPreviewItem(items[i]))
             {
                 bool isPdfItem =  qgraphicsitem_cast<UBGraphicsPDFItem*> (items[i]) != NULL;
-                if(!isPdfItem || mRenderingContext == NonScreen)
+                if(!isPdfItem || mRenderingContext != PdfExport)
                 {
                     itemsFiltered[count] = items[i];
                     optionsFiltered[count] = options[i];
@@ -4129,6 +4144,11 @@ void UBGraphicsScene::drawItems (QPainter * painter, int numItems,
 
 void UBGraphicsScene::drawBackground(QPainter *painter, const QRectF &rect)
 {
+    // The overview supplies its own background. Iterating the page grid over
+    // distant notes would do unbounded work for subpixel lines.
+    if (mRenderingContext == Overview)
+        return;
+
     if (mIsDesktopMode)
     {
         QGraphicsScene::drawBackground (painter, rect);

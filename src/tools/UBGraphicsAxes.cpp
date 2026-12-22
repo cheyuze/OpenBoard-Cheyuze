@@ -151,6 +151,11 @@ void UBGraphicsAxes::paint(QPainter *painter, const QStyleOptionGraphicsItem *st
     Q_UNUSED(styleOption);
     Q_UNUSED(widget);
 
+    const auto page = scene();
+    if (!page)
+        return;
+    mPixelsPerCentimeter = qMax(1, page->backgroundGridSize());
+
     mAntiScaleRatio = 1 / (UBApplication::boardController->systemScaleFactor() * UBApplication::boardController->currentZoom());
     QTransform antiScaleTransform;
     antiScaleTransform.scale(mAntiScaleRatio, mAntiScaleRatio);
@@ -212,9 +217,6 @@ void UBGraphicsAxes::paintGraduations(QPainter *painter)
     painter->save();
     painter->setFont(font());
     QFontMetricsF fontMetrics(painter->font());
-
-    // Update the width of one "centimeter" to correspond to the width of the background grid (whether it is displayed or not)
-    mPixelsPerCentimeter = UBApplication::boardController->activeScene()->backgroundGridSize();
 
     // When a "centimeter" is too narrow, we only display every 5th number
     double numbersWidth = fontMetrics.boundingRect("-00").width();

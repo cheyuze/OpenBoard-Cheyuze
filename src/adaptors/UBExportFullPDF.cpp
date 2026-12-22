@@ -67,7 +67,7 @@ UBExportFullPDF::UBExportFullPDF(QObject *parent)
     float dpiCommon = UBApplication::displayManager->logicalDpi(ScreenRole::Control);
     mScaleFactor = 72.0f / dpiCommon; // 1pt = 1/72 inch
 
-    mSimpleExporter = new UBExportPDF();
+    mSimpleExporter = new UBExportPDF(this);
 }
 
 
@@ -77,10 +77,10 @@ UBExportFullPDF::~UBExportFullPDF()
 }
 
 
-void UBExportFullPDF::saveOverlayPdf(std::shared_ptr<UBDocumentProxy> pDocumentProxy, const QString& filename)
+bool UBExportFullPDF::saveOverlayPdf(std::shared_ptr<UBDocumentProxy> pDocumentProxy, const QString& filename)
 {
     if (!pDocumentProxy || filename.length() == 0 || pDocumentProxy->pageCount() == 0)
-        return;
+        return false;
 
     /*
         PDFMerger is supposed to be working only for PDFs using 1.0 to 1.4 standard, but I encountered no issue using 1.7 documents.
@@ -103,11 +103,16 @@ void UBExportFullPDF::saveOverlayPdf(std::shared_ptr<UBDocumentProxy> pDocumentP
         pdfPrinter.setOutputFileName(filename);
         pdfPrinter.setFullPage(true);
 
-        QPainter* pdfPainter = 0;
+        QPainter pdfPainter;
 
         for(int pageIndex = 0 ; pageIndex < pDocumentProxy->pageCount(); pageIndex++)
         {
             std::shared_ptr<UBGraphicsScene> scene = UBPersistenceManager::persistenceManager()->loadDocumentScene(pDocumentProxy, pageIndex);
+            if (!scene || scene->property("unavailablePdfPage").toBool())
+            {
+                UBApplication::showMessage(QStringLiteral("第 %1 页或其 PDF 附件无法读取，已停止导出。").arg(pageIndex + 1));
+                return false;
+            }
             // set background according to PDF export settings
             bool isDark = scene->isDarkBackground();
             UBPageBackground pageBackground = scene->pageBackground();
@@ -140,7 +145,8 @@ void UBExportFullPDF::saveOverlayPdf(std::shared_ptr<UBDocumentProxy> pDocumentP
             QPageSize size(pageSize, QPageSize::Point);
             pdfPrinter.setPageSize(size);
 
-            if (!pdfPainter) pdfPainter = new QPainter(&pdfPrinter);
+            if (!pdfPainter.isActive())
+                pdfPainter.begin(&pdfPrinter);
 
             if (pageIndex != 0) pdfPrinter.newPage();
 
@@ -160,7 +166,7 @@ void UBExportFullPDF::saveOverlayPdf(std::shared_ptr<UBDocumentProxy> pDocumentP
             }
 
             //render to PDF
-            scene->render(pdfPainter, QRectF(), scene->normalizedSceneRect());
+            scene->render(&pdfPainter, QRectF(), scene->normalizedSceneRect());
 
             //restore screen rendering quality
             scene->setRenderingContext(UBGraphicsScene::Screen);
@@ -171,11 +177,11 @@ void UBExportFullPDF::saveOverlayPdf(std::shared_ptr<UBDocumentProxy> pDocumentP
             scene->setBackground(isDark, pageBackground);
         }
 
-        if (pdfPainter) delete pdfPainter;
+        return pdfPainter.isActive() && pdfPainter.end();
     }
     else
     {
-        mSimpleExporter->persistsDocument(pDocumentProxy, filename);
+        return mSimpleExporter->persistsDocument(pDocumentProxy, filename);
     }
 }
 
@@ -188,26 +194,20 @@ void UBExportFullPDF::persist(std::shared_ptr<UBDocumentProxy> pDocumentProxy)
 
 bool UBExportFullPDF::persistsDocument(std::shared_ptr<UBDocumentProxy> pDocumentProxy, const QString& filename)
 {
-    QFile file(filename);
-    if (file.exists()) file.remove();
-
-    QString overlayName = filename;
-    overlayName.replace(".pdf", "_overlay.pdf");
-
-    QFile previousOverlay(overlayName);
-    if (previousOverlay.exists())
-        previousOverlay.remove();
-
+    // Assemble in a private folder. A failed page must never replace the
+    // user's existing PDF or remove an unrelated file named *_overlay.pdf.
+    if (filename.isEmpty() || !pDocumentProxy)
+        return false;
+    QTemporaryDir staging(QFileInfo(filename).absolutePath() + "/.openboard-XXXXXX");
+    if (!staging.isValid())
+        return false;
+    const auto overlayName = staging.filePath("overlay.pdf");
+    auto resultName = overlayName;
     mHasPDFBackgrounds = false;
+    if (!saveOverlayPdf(pDocumentProxy, overlayName))
+        return false;
 
-    saveOverlayPdf(pDocumentProxy, overlayName);
-
-    if (!mHasPDFBackgrounds)
-    {
-        QFile f(overlayName);
-        f.rename(filename);
-    }
-    else
+    if (mHasPDFBackgrounds)
     {
         Merger merger;
         try
@@ -224,6 +224,8 @@ bool UBExportFullPDF::persistsDocument(std::shared_ptr<UBDocumentProxy> pDocumen
             for(int pageIndex = 0 ; pageIndex < existingPageCount; pageIndex++)
             {
                 std::shared_ptr<UBGraphicsScene> scene = UBPersistenceManager::persistenceManager()->loadDocumentScene(pDocumentProxy, pageIndex);
+                if (!scene || scene->property("unavailablePdfPage").toBool())
+                    return false;
                 UBGraphicsPDFItem *pdfItem = qgraphicsitem_cast<UBGraphicsPDFItem*>(scene->backgroundObject());
 
                 if (pdfItem)
@@ -301,7 +303,8 @@ bool UBExportFullPDF::persistsDocument(std::shared_ptr<UBDocumentProxy> pDocumen
 
             merger.merge(QFile::encodeName(overlayName).constData(), mergeInfo);
 
-            merger.saveMergedDocumentsAs(QFile::encodeName(filename).constData());
+            resultName = staging.filePath("merged.pdf");
+            merger.saveMergedDocumentsAs(QFile::encodeName(resultName).constData());
 
         }
         catch(const std::exception& e)
@@ -316,7 +319,7 @@ bool UBExportFullPDF::persistsDocument(std::shared_ptr<UBDocumentProxy> pDocumen
             QApplication::setOverrideCursor(QCursor(Qt::WaitCursor));
             // default to raster export
 
-            mSimpleExporter->persistsDocument(pDocumentProxy, filename);
+            return mSimpleExporter->persistsDocument(pDocumentProxy, filename);
         }
         catch (...)
         {
@@ -330,16 +333,21 @@ bool UBExportFullPDF::persistsDocument(std::shared_ptr<UBDocumentProxy> pDocumen
             QApplication::setOverrideCursor(QCursor(Qt::WaitCursor));
 
             // default to raster export
-            mSimpleExporter->persistsDocument(pDocumentProxy, filename);
-        }
-
-        if (!UBApplication::app()->isVerbose())
-        {
-            QFile::remove(overlayName);
+            return mSimpleExporter->persistsDocument(pDocumentProxy, filename);
         }
     }
 
-    return true;
+    QFile result(resultName);
+    QSaveFile output(filename);
+    if (!result.open(QIODevice::ReadOnly) || result.size() <= 0 || !output.open(QIODevice::WriteOnly))
+        return false;
+    while (!result.atEnd())
+    {
+        const auto block = result.read(1024 * 1024);
+        if (block.isEmpty() || output.write(block) != block.size())
+            return false;
+    }
+    return result.error() == QFileDevice::NoError && output.commit();
 }
 
 bool UBExportFullPDF::associatedActionactionAvailableFor(const QModelIndex &selectedIndex)

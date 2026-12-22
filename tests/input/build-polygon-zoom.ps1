@@ -68,8 +68,8 @@ $handlers += @(
     'void UBBoardController::updateZoomControl(qreal zoomFactor)',
     'void UBBoardController::setZoomPercentage(int percentage)'
 ) | ForEach-Object { $_ + "`n" + (Get-Body $board $_) }
-$handlers += 'void UBBoardController::presetSelected(QAction* action)' + "`n" + (Get-Body $board 'connect(zoomPresetGroup, &QActionGroup::triggered, mZoomControl,')
-$handlers += 'void UBBoardController::doubleClickReset()' + "`n" + (Get-Body $board 'zoomLabel->setDoubleClickHandler([this]()')
+$handlers += 'void UBBoardController::presetSelected(QAction* action)' + "`n" + (Get-Body $board 'connect(presets, &QActionGroup::triggered, this,')
+$handlers += 'void UBBoardController::doubleClickReset()' + "`n" + (Get-Body $board 'zoomLabel->setDoubleClickHandler([this]')
 [IO.File]::WriteAllText((Join-Path $buildDir 'production_polygon_handlers.inc'), ($handlers -join "`n`n"))
 Push-Location $buildDir
 try {

@@ -39,6 +39,8 @@
 
 #include "board/UBBoardPaletteManager.h"
 #include "board/UBBoardView.h"
+#include "board/UBImagePaste.h"
+#include "board/UBBoardOverview.h"
 #include "board/UBRegionFillController.h"
 #include "board/UBDrawingController.h"
 #include "board/UBFeaturesController.h"
@@ -538,10 +540,7 @@ UBBoardController::UBBoardController(UBMainWindow* mainWindow)
     , mControlContainer(0)
     , mControlLayout(0)
     , mZoomControl(0)
-    , mZoomSlider(0)
     , mZoomLabel(0)
-    , mZoomOutButton(0)
-    , mZoomInButton(0)
     , mPageNavigationControl(0)
     , mPageNavigationLabel(0)
     , mPreviousPageButton(0)
@@ -579,12 +578,6 @@ void UBBoardController::init()
 {
     setupViews();
     setupToolbar();
-
-    connect(UBApplication::undoStack, SIGNAL(canUndoChanged(bool))
-            , this, SLOT(undoRedoStateChange(bool)));
-
-    connect(UBApplication::undoStack, SIGNAL(canRedoChanged(bool))
-            , this, SLOT(undoRedoStateChange(bool)));
 
     connect(UBDrawingController::drawingController(), SIGNAL(stylusToolChanged(int))
             , this, SLOT(setToolCursor(int)));
@@ -630,7 +623,7 @@ void UBBoardController::init()
 
     if (doc)
     {
-        if (!setActiveDocumentScene(doc, doc->lastVisitedSceneIndex()))
+        if (!openReadablePage(doc, doc->lastVisitedSceneIndex()))
             doc.reset();
     }
 
@@ -707,7 +700,7 @@ void UBBoardController::setupViews()
     mControlContainer->setObjectName("ubBoardControlContainer");
     mMainWindow->addBoardWidget(mControlContainer);
 
-    setupZoomControl();
+    QAction *fitAll = setupZoomControl();
     setupPageNavigationControl();
     setupUndoRedoControl();
 
@@ -721,6 +714,13 @@ void UBBoardController::setupViews()
     mDisplayView->setTransformationAnchor(QGraphicsView::NoAnchor);
 
     mPaletteManager = new UBBoardPaletteManager(mControlContainer, this);
+    auto *overview = new UBBoardOverview(this, fitAll);
+    connect(overview, &UBBoardOverview::centerRequested, this, [this](const QPointF &point) {
+        if (!mActiveScene || !mActiveScene->property("borderlessPage").toBool()) return;
+        centerOn(point);
+        persistViewPositionOnCurrentScene();
+        emit controlViewportChanged();
+    });
 
     mMessageWindow = new UBMessageWindow(mControlContainer);
     mMessageWindow->hide();
@@ -729,116 +729,154 @@ void UBBoardController::setupViews()
 }
 
 
-void UBBoardController::setupZoomControl()
+QAction* UBBoardController::setupZoomControl()
 {
+    // This overlay is not part of the scene. When hidden there is no widget
+    // intercepting handwriting or Ctrl+wheel in the corner of the board.
     mZoomControl = new QFrame(mControlContainer);
     mZoomControl->setObjectName(QStringLiteral("ubBoardZoomControl"));
     mZoomControl->setAttribute(Qt::WA_StyledBackground, true);
-    mZoomControl->setFixedHeight(42);
-
-    QHBoxLayout* layout = new QHBoxLayout(mZoomControl);
-    layout->setContentsMargins(8, 5, 8, 5);
-    layout->setSpacing(6);
-
-    auto createButton = [this](const QString& objectName, const QString& text,
-            const QString& tooltip) {
-        QToolButton* button = new QToolButton(mZoomControl);
-        button->setObjectName(objectName);
-        button->setText(text);
-        button->setToolTip(tooltip);
-        button->setCursor(Qt::PointingHandCursor);
-        button->setAutoRaise(true);
-        button->setFocusPolicy(Qt::NoFocus);
-        button->setFixedSize(28, 28);
-        return button;
-    };
-
-    mZoomOutButton = createButton(QStringLiteral("ubBoardZoomOutButton"),
-            QString::fromUtf8("\xE2\x88\x92"), QStringLiteral("缩小画布"));
-    mZoomInButton = createButton(QStringLiteral("ubBoardZoomInButton"),
-            QStringLiteral("+"), QStringLiteral("放大画布"));
-
-    mZoomSlider = new QSlider(Qt::Horizontal, mZoomControl);
-    mZoomSlider->setObjectName(QStringLiteral("ubBoardZoomSlider"));
-    // OpenBoard has no fixed lower zoom constant: the native wheel zoom can
-    // continue below 25%.  Use 1% as the smallest meaningful value the
-    // integer percentage control can represent, while keeping OpenBoard's
-    // native UB_MAX_ZOOM upper bound.
-    mZoomSlider->setRange(1, UB_MAX_ZOOM * 100);
-    mZoomSlider->setSingleStep(5);
-    mZoomSlider->setPageStep(25);
-    mZoomSlider->setValue(100);
-    mZoomSlider->setFixedWidth(150);
-    mZoomSlider->setCursor(Qt::PointingHandCursor);
-    mZoomSlider->setToolTip(QStringLiteral("拖动调整画布缩放比例"));
-
-    ZoomPercentageLabel* zoomLabel = new ZoomPercentageLabel(mZoomControl);
+    mZoomControl->setFixedSize(78, 42);
+    mZoomControl->setCursor(Qt::PointingHandCursor);
+    mZoomControl->hide();
+    auto* zoomLabel = new ZoomPercentageLabel(mZoomControl);
     mZoomLabel = zoomLabel;
-    mZoomLabel->setText(QStringLiteral("100%"));
     mZoomLabel->setObjectName(QStringLiteral("ubBoardZoomLabel"));
+    mZoomLabel->setGeometry(mZoomControl->rect());
     mZoomLabel->setAlignment(Qt::AlignCenter);
-    mZoomLabel->setFixedWidth(48);
-    mZoomLabel->setCursor(Qt::PointingHandCursor);
-    mZoomLabel->setToolTip(QStringLiteral("单击选择缩放比例，双击恢复 100%"));
+    mZoomLabel->setAccessibleName(QStringLiteral("画布缩放比例"));
+    mZoomLabel->setToolTip(QStringLiteral("单击选择比例或查看全部内容，双击恢复 100%"));
+    mZoomLabel->setFocusPolicy(Qt::TabFocus);
+    mZoomHideTimer = new QTimer(mZoomControl);
+    mZoomHideTimer->setSingleShot(true);
+    connect(mZoomHideTimer, &QTimer::timeout, this, [this] {
+        if (!mZoomHovered && !mZoomMenu->isVisible() && !mZoomLabel->hasFocus())
+            mZoomControl->hide();
+    });
 
-    QMenu* zoomPresetMenu = new QMenu(mZoomLabel);
-    zoomPresetMenu->setObjectName(QStringLiteral("ubZoomPresetMenu"));
-    QActionGroup* zoomPresetGroup = new QActionGroup(zoomPresetMenu);
-    zoomPresetGroup->setExclusive(true);
-    const QList<int> zoomPresets { 10, 30, 50, 100, 150, 200, 300, 500 };
-    for (int percentage : zoomPresets)
-    {
-        QAction* action = zoomPresetMenu->addAction(
-                QStringLiteral("%1%").arg(percentage));
+    mZoomMenu = new QMenu(mZoomLabel);
+    mZoomMenu->setObjectName(QStringLiteral("ubZoomPresetMenu"));
+    auto* fit = mZoomMenu->addAction(UBUiTheme::icon(QStringLiteral("fitall")),
+            QStringLiteral("查看全部内容"));
+    fit->setObjectName(QStringLiteral("ubFitAllContent"));
+    connect(fit, &QAction::triggered, this, &UBBoardController::fitAllContent);
+    mZoomMenu->addSeparator();
+    auto* presets = new QActionGroup(mZoomMenu);
+    for (int percent : {10, 30, 50, 100, 150, 200, 300, 500}) {
+        auto* action = mZoomMenu->addAction(QStringLiteral("%1%").arg(percent));
         action->setCheckable(true);
-        action->setData(percentage);
-        zoomPresetGroup->addAction(action);
+        action->setData(percent);
+        presets->addAction(action);
     }
-    connect(zoomPresetGroup, &QActionGroup::triggered, mZoomControl,
-            [this](QAction* action) {
+    connect(presets, &QActionGroup::triggered, this, [this](QAction* action) {
         setZoomPercentage(action->data().toInt());
     });
-    connect(zoomPresetMenu, &QMenu::aboutToShow, mZoomControl,
-            [this, zoomPresetGroup]() {
-        for (QAction* action : zoomPresetGroup->actions())
-            action->setChecked(action->data().toInt() == mZoomSlider->value());
+    connect(mZoomMenu, &QMenu::aboutToShow, this, [this, presets] {
+        mZoomHideTimer->stop();
+        for (QAction* action : presets->actions())
+            action->setChecked(action->data().toInt() == qRound(currentZoom() * 100));
     });
-    zoomLabel->setSingleClickHandler([this, zoomPresetMenu]() {
-        const QSize menuSize = zoomPresetMenu->sizeHint();
-        const QPoint labelTopLeft = mZoomLabel->mapToGlobal(QPoint(0, 0));
-        const int x = labelTopLeft.x() + mZoomLabel->width() - menuSize.width();
-        const int y = labelTopLeft.y() - menuSize.height() - 4;
-        zoomPresetMenu->popup(QPoint(x, y));
+    connect(mZoomMenu, &QMenu::aboutToHide, this, [this] {
+        mZoomHovered = mZoomControl->rect().contains(mZoomControl->mapFromGlobal(QCursor::pos()));
+        if (!mZoomHovered)
+            mZoomHideTimer->start(1300);
     });
-    zoomLabel->setDoubleClickHandler([this]() {
-        setZoomPercentage(100);
+    zoomLabel->setSingleClickHandler([this] {
+        if (!mZoomControl->isVisible())
+            return;
+        const QSize size = mZoomMenu->sizeHint();
+        mZoomMenu->popup(mZoomLabel->mapToGlobal(
+                QPoint(mZoomLabel->width() - size.width(), -size.height() - 4)));
     });
-
-    layout->addWidget(mZoomOutButton);
-    layout->addWidget(mZoomSlider);
-    layout->addWidget(mZoomInButton);
-    layout->addWidget(mZoomLabel);
-    mZoomControl->setFixedWidth(layout->sizeHint().width());
-
-    connect(mZoomSlider, &QSlider::valueChanged, mZoomControl,
-            [this](int value) { setZoomPercentage(value); });
-    connect(mZoomOutButton, &QToolButton::clicked, mZoomControl, [this]() {
-        mZoomSlider->setValue(qMax(mZoomSlider->minimum(), mZoomSlider->value() - 10));
+    zoomLabel->setDoubleClickHandler([this] { setZoomPercentage(100); });
+    mControlView->viewport()->installEventFilter(this);
+    mZoomLabel->installEventFilter(this);
+    connect(this, &UBBoardController::zoomChanged, this, [this](qreal factor) {
+        updateZoomControl(factor);
+        revealZoom();
     });
-    connect(mZoomInButton, &QToolButton::clicked, mZoomControl, [this]() {
-        mZoomSlider->setValue(qMin(mZoomSlider->maximum(), mZoomSlider->value() + 10));
+    connect(this, &UBBoardController::activeSceneChanged, this, [this] {
+        updateZoomControl(currentZoom());
     });
-    connect(this, &UBBoardController::zoomChanged, mZoomControl,
-            [this](qreal zoomFactor) { updateZoomControl(zoomFactor); });
-    connect(this, &UBBoardController::activeSceneChanged, mZoomControl,
-            [this]() { updateZoomControl(currentZoom()); });
-
     updateZoomControl(1.0);
     positionZoomControl();
-    mZoomControl->show();
-    mZoomControl->raise();
+    return fit;
 }
 
+void UBBoardController::revealZoom(bool hovering)
+{
+    if (hovering)
+        mZoomHovered = true;
+    if (mZoomControl->isHidden()) {
+        mZoomControl->show();
+        mZoomControl->raise();
+    }
+    if (mZoomHovered)
+        mZoomHideTimer->stop();
+    else
+        mZoomHideTimer->start(1300);
+}
+
+bool UBBoardController::eventFilter(QObject* watched, QEvent* event)
+{
+    if (watched == mZoomLabel) {
+        switch (event->type()) {
+        case QEvent::Enter:
+        case QEvent::FocusIn:
+            revealZoom(true);
+            break;
+        case QEvent::FocusOut:
+        case QEvent::Leave:
+            mZoomHovered = false;
+            mZoomHideTimer->start(650);
+            break;
+        case QEvent::KeyPress: {
+            const auto key = static_cast<QKeyEvent*>(event)->key();
+            if (key == Qt::Key_Return || key == Qt::Key_Space) {
+                mZoomMenu->popup(mZoomLabel->mapToGlobal(QPoint(0, 0)));
+                return true;
+            }
+            if (key == Qt::Key_Escape) {
+                mControlView->setFocus();
+                mZoomControl->hide();
+                return true;
+            }
+            break;
+        }
+        case QEvent::Wheel: {
+            auto* wheel = static_cast<QWheelEvent*>(event);
+            if (wheel->modifiers() == Qt::ControlModifier && wheel->angleDelta().y()) {
+                const QPoint anchor = mControlView->viewport()->mapFromGlobal(wheel->globalPosition().toPoint());
+                zoom(qPow(UBSettings::settings()->boardZoomBase->get().toDouble(),
+                          wheel->angleDelta().y()), mControlView->mapToScene(anchor));
+                wheel->accept();
+                return true;
+            }
+            break;
+        }
+        default: break;
+        }
+    } else if (mControlView && watched == mControlView->viewport()) {
+        if (event->type() == QEvent::MouseMove || event->type() == QEvent::Enter) {
+            const auto* pointer = static_cast<QSinglePointEvent*>(event);
+            const auto pos = pointer->position().toPoint();
+            const auto corner = mControlView->viewport()->rect().bottomRight() - pos;
+            if (!pointer->buttons() && corner.x() >= 0 && corner.x() < 108
+                    && corner.y() >= 0 && corner.y() < 74) {
+                if (!mZoomHovered || mZoomControl->isHidden())
+                    revealZoom(true);
+            } else if (mZoomHovered) {
+                mZoomHovered = false;
+                mZoomHideTimer->start(450);
+            }
+        } else if (event->type() == QEvent::Leave || event->type() == QEvent::Hide) {
+            mZoomHovered = false;
+            if (!mZoomControl->isHidden())
+                mZoomHideTimer->start(650);
+        }
+    }
+    return UBDocumentContainer::eventFilter(watched, event);
+}
 
 void UBBoardController::positionZoomControl()
 {
@@ -931,10 +969,24 @@ void UBBoardController::positionPageNavigationControl()
     const int margin = 16;
     const int viewportCenterX = (viewportBottomLeft.x()
             + viewportBottomRight.x()) / 2;
-    const int x = qMax(margin,
-            viewportCenterX - mPageNavigationControl->width() / 2);
+    const int left = viewportBottomLeft.x() + margin + 12 +
+            (mUndoRedoControl ? mUndoRedoControl->width() : 0);
+    const int right = viewportBottomRight.x() - margin - 12 - mZoomControl->width();
+    const bool compact = right - left < 272;
+    const int buttonWidth = compact ? 40 : 86;
+    if (mPreviousPageButton->width() != buttonWidth) {
+        for (auto *button : {mPreviousPageButton, mNextPageButton}) {
+            button->setToolButtonStyle(compact ? Qt::ToolButtonIconOnly : Qt::ToolButtonTextBesideIcon);
+            button->setFixedWidth(buttonWidth);
+        }
+        mPageNavigationControl->setFixedWidth(mPageNavigationControl->layout()->sizeHint().width());
+    }
+    const int width = mPageNavigationControl->width();
+    const bool stacked = right - left < width;
+    const int centered = viewportCenterX - width / 2;
+    const int x = stacked ? qMax(margin, centered) : qBound(left, centered, right - width);
     const int y = qMax(margin, viewportBottomLeft.y()
-            - mPageNavigationControl->height() - margin);
+            - mPageNavigationControl->height() - margin - (stacked ? 56 : 0));
     mPageNavigationControl->move(x, y);
     mPageNavigationControl->raise();
 }
@@ -1018,6 +1070,7 @@ void UBBoardController::setupUndoRedoControl()
 
     mUndoRedoControl->setFixedWidth(layout->sizeHint().width());
     positionUndoRedoControl();
+    positionPageNavigationControl();
     mUndoRedoControl->show();
     mUndoRedoControl->raise();
 }
@@ -1042,25 +1095,16 @@ void UBBoardController::positionUndoRedoControl()
 
 void UBBoardController::updateZoomControl(qreal zoomFactor)
 {
-    if (!mZoomSlider || !mZoomLabel)
-        return;
-
-    const int percentage = qBound(mZoomSlider->minimum(),
-            qRound(zoomFactor * 100.0), mZoomSlider->maximum());
-    const QSignalBlocker blocker(mZoomSlider);
-    mZoomSlider->setValue(percentage);
-    mZoomLabel->setText(QStringLiteral("%1%").arg(percentage));
-    mZoomOutButton->setEnabled(percentage > mZoomSlider->minimum());
-    mZoomInButton->setEnabled(percentage < mZoomSlider->maximum());
+    if (mZoomLabel)
+        mZoomLabel->setText(QStringLiteral("%1%").arg(qMax(1, qRound(zoomFactor * 100.0))));
 }
-
 
 void UBBoardController::setZoomPercentage(int percentage)
 {
-    if (!mControlView || !mZoomSlider)
+    if (!mControlView || !mActiveScene)
         return;
 
-    const qreal minimumZoom = static_cast<qreal>(mZoomSlider->minimum()) / 100.0;
+    const qreal minimumZoom = 0.01;
     const qreal targetZoom = qBound(minimumZoom, percentage / 100.0,
             static_cast<qreal>(UB_MAX_ZOOM));
     const qreal existingZoom = currentZoom();
@@ -1575,6 +1619,43 @@ void UBBoardController::setupToolbar()
     eraserWidthChoice->setCurrentIndex(settings->eraserWidthIndex());
     eraserWidthActions.at(settings->eraserWidthIndex())->setChecked(true);
 
+    // Keep the attribute slot the same size across tools, even while Qt is
+    // deciding which commands belong in the overflow menu.
+    constexpr int attributeWidth = 114;
+    lineWidthChoice->setFixedWidth(attributeWidth);
+    eraserWidthChoice->setFixedWidth(attributeWidth);
+    auto* textOptions = new QWidget(mMainWindow->boardToolBar);
+    textOptions->setFixedWidth(attributeWidth);
+    auto* textLayout = new QHBoxLayout(textOptions);
+    textLayout->setContentsMargins(0, 0, 0, 0);
+    auto* sizeButton = new QToolButton(textOptions);
+    sizeButton->setObjectName(QStringLiteral("ubTextPointSize"));
+    sizeButton->setPopupMode(QToolButton::InstantPopup);
+    sizeButton->setIcon(mMainWindow->actionText->icon());
+    sizeButton->setToolTip(QStringLiteral("选择新文本的字号（磅）"));
+    sizeButton->setProperty("toolbarLabelReserve", QStringLiteral("字号 9999"));
+    auto* sizeMenu = new QMenu(sizeButton);
+    sizeButton->setMenu(sizeMenu);
+    textLayout->addWidget(sizeButton, 0, Qt::AlignCenter);
+    auto* sizeAction = mMainWindow->boardToolBar->insertWidget(lineOptionsAction, textOptions);
+    auto refreshSize = [sizeButton, sizeMenu, settings] {
+        int size = settings->fontPointSize();
+        sizeButton->setText(QStringLiteral("字号 %1").arg(size));
+        for (auto* action : sizeMenu->actions())
+            action->setChecked(action->data().toInt() == size);
+    };
+    for (int size : {10, 12, 14, 16, 18, 20, 24, 28, 32, 36, 40, 48, 56, 64, 72, 96}) {
+        auto* option = sizeMenu->addAction(QStringLiteral("%1 pt").arg(size));
+        option->setCheckable(true);
+        option->setData(size);
+        connect(option, &QAction::triggered, sizeButton, [size, settings, refreshSize] {
+            settings->setFontPointSize(size);
+            refreshSize();
+        });
+    }
+    connect(sizeMenu, &QMenu::aboutToShow, sizeButton, refreshSize);
+    refreshSize();
+
     QAction* shapeLibraryAction = new QAction(
             UBUiTheme::icon(QStringLiteral("home")),
             QStringLiteral("库"), mMainWindow->boardToolBar);
@@ -1599,8 +1680,7 @@ void UBBoardController::setupToolbar()
 
     auto updateContextControls = [lineOptionsAction, geometryControl,
             patternControl, fillControl, lineOptions, lineWidthChoiceAction,
-            eraserWidthChoiceAction](int tool) {
-        const bool lineTool = tool == UBStylusTool::Line;
+            eraserWidthChoiceAction, sizeAction, refreshSize, lineWidthChoice](int tool) {
         // Shape, line pattern and fill are global shortcuts. Keep all three
         // visible from startup so their availability does not depend on the
         // user selecting a shape once.
@@ -1609,9 +1689,15 @@ void UBBoardController::setupToolbar()
         patternControl.first->setVisible(true);
         fillControl.first->setVisible(true);
         lineOptions->updateGeometry();
-        lineWidthChoiceAction->setVisible(tool == UBStylusTool::Pen
-                || tool == UBStylusTool::Marker || lineTool);
-        eraserWidthChoiceAction->setVisible(tool == UBStylusTool::Eraser);
+        const bool text = tool == UBStylusTool::Text;
+        const bool erase = tool == UBStylusTool::Eraser;
+        lineWidthChoiceAction->setVisible(!text && !erase);
+        lineWidthChoice->setEnabled(tool == UBStylusTool::Pen || tool == UBStylusTool::Marker
+                || tool == UBStylusTool::Line || tool == UBStylusTool::Selector);
+        eraserWidthChoiceAction->setVisible(erase);
+        sizeAction->setVisible(text);
+        if (text)
+            refreshSize();
     };
     connect(drawingController, &UBDrawingController::stylusToolChanged,
             lineOptions, [updateContextControls](int tool, int) {
@@ -1657,19 +1743,22 @@ void UBBoardController::setupToolbar()
 
     UBApplication::app()->decorateActionMenu(mMainWindow->actionMenu);
 
+    mMainWindow->actionErase->setText(QStringLiteral("清本页"));
+    mMainWindow->actionErase->setCheckable(false);
+    mMainWindow->actionClearPage->setText(QStringLiteral("清本页"));
     mClearAllPagesAction = new QAction(UBUiTheme::icon(QStringLiteral("clearall")),
-            tr("Clear All Pages"), mMainWindow);
-    mClearAllPagesAction->setToolTip(
-            tr("Clear content from every page"));
-    const QList<QAction*> actionsBeforeClearAll =
-            mMainWindow->boardToolBar->actions();
-    const int eraseActionIndex = actionsBeforeClearAll.indexOf(
-            mMainWindow->actionErase);
-    QAction* insertBefore = eraseActionIndex >= 0
-            && eraseActionIndex + 1 < actionsBeforeClearAll.size()
-            ? actionsBeforeClearAll.at(eraseActionIndex + 1) : nullptr;
-    mMainWindow->boardToolBar->insertAction(insertBefore,
-            mClearAllPagesAction);
+            QStringLiteral("清空全部页面…"), mMainWindow);
+    mClearAllPagesAction->setObjectName(QStringLiteral("actionClearAllPages"));
+    mClearAllPagesAction->setToolTip(QStringLiteral("清空当前文档所有页面上的笔迹和对象，保留页面和背景"));
+    // Keep the destructive action out of the single-click teaching tools.
+    // The board settings menu stays accessible even when this page is blank.
+    auto* settingsButton = qobject_cast<QToolButton*>(
+            mMainWindow->boardToolBar->widgetForAction(mMainWindow->actionMenu));
+    if (auto* menu = settingsButton ? settingsButton->menu() : nullptr) {
+        menu->insertAction(mMainWindow->actionCut, mClearAllPagesAction);
+        menu->insertAction(mMainWindow->actionCut, mZoomMenu->actions().first());
+        menu->insertSeparator(mMainWindow->actionCut);
+    }
 
     // These actions remain available through the Settings menu or the
     // floating canvas controls, but no longer consume toolbar space.
@@ -1742,14 +1831,16 @@ void UBBoardController::connectToolbar()
     connect(mMainWindow->actionRedo, SIGNAL(triggered()), this, SLOT(startScript()));
     connect(mMainWindow->actionBack, SIGNAL( triggered()), this, SLOT(previousScene()));
     connect(mMainWindow->actionForward, SIGNAL(triggered()), this, SLOT(nextScene()));
-    connect(mMainWindow->actionSleep, SIGNAL(triggered()), this, SLOT(stopScript()));
-    connect(mMainWindow->actionSleep, SIGNAL(triggered()), this, SLOT(blackout()));
     connect(mMainWindow->actionVirtualKeyboard, SIGNAL(triggered(bool)), this, SLOT(showKeyboard(bool)));
     connect(mMainWindow->actionImportPage, SIGNAL(triggered()), this, SLOT(importPage()));
 }
 
 void UBBoardController::undo()
 {
+    // Finish the contact first, or undo would remove the preceding stroke
+    // and the eventual pen-up would destroy its redo history.
+    if (mControlView && mControlView->hasActiveStroke() && !mControlView->finishActiveStroke())
+        return;
     if (!UBApplication::undoStack || !UBApplication::undoStack->canUndo())
         return;
 
@@ -1759,6 +1850,8 @@ void UBBoardController::undo()
 
 void UBBoardController::redo()
 {
+    if (mControlView && mControlView->hasActiveStroke())
+        return;
     if (!UBApplication::undoStack || !UBApplication::undoStack->canRedo())
         return;
 
@@ -1874,6 +1967,13 @@ void UBBoardController::documentSceneDeleted(std::shared_ptr<UBDocumentProxy> pr
 {
     if (selectedDocument() == proxy)
     {
+        // The persistence layer has already transferred these scenes to the
+        // trash document. The active scene can stay unchanged, so a page
+        // switch alone isn't a reliable way of retiring the deleted stacks.
+        for (int i = mPageHistories.size() - 1; i >= 0; --i) {
+            if (mPageHistories.at(i).scene->document() != proxy)
+                discardInactiveHistory(i);
+        }
         int nextSceneIndex = mActiveSceneIndex;
 
         if (index < mActiveSceneIndex || (index == mActiveSceneIndex && index == proxy->pageCount() && index > 0))
@@ -1896,6 +1996,8 @@ void UBBoardController::documentSceneDeleted(std::shared_ptr<UBDocumentProxy> pr
 
 void UBBoardController::initToolbarTexts()
 {
+    // This cache drives the document toolbar as well, including on resize.
+    mMainWindow->actionAddDocumentToFavorites->setText(QStringLiteral("收藏"));
     QList<QAction*> allToolbarActions;
 
     allToolbarActions << mMainWindow->boardToolBar->actions();
@@ -1938,7 +2040,12 @@ void UBBoardController::setToolbarTexts()
         else
             action->setText(texts.first);
 
-        action->setToolTip(texts.first);
+        if (action == mMainWindow->actionErase)
+            action->setToolTip(QStringLiteral("清本页 · 长按选择清除内容，清空全部在设置中"));
+        else if (action == mMainWindow->actionAddDocumentToFavorites)
+            action->setToolTip(QStringLiteral("收藏或取消收藏此课件"));
+        else
+            action->setToolTip(texts.first);
     }
 }
 
@@ -1966,6 +2073,7 @@ void UBBoardController::stylusToolDoubleClicked(int tool)
 
 void UBBoardController::addScene()
 {
+    if (mControlView) mControlView->finishActiveStroke();
     QApplication::setOverrideCursor(QCursor(Qt::WaitCursor));
     persistViewPositionOnCurrentScene();
     persistCurrentScene(false,true);
@@ -2035,7 +2143,13 @@ void UBBoardController::duplicateScene(int nIndex)
     QApplication::setOverrideCursor(QCursor(Qt::WaitCursor));
     persistCurrentScene(false,true);
 
+    const int previousCount = pageCount();
     duplicatePage(nIndex);
+    if (pageCount() != previousCount + 1)
+    {
+        QApplication::restoreOverrideCursor();
+        return;
+    }
 
     QDateTime now = QDateTime::currentDateTime();
     selectedDocument()->setMetaData(UBSettings::documentUpdatedAt, UBStringUtils::toUtcIsoDateTime(now));
@@ -2265,6 +2379,7 @@ void UBBoardController::clearScene()
 {
     if (mActiveScene)
     {
+        if (mControlView) mControlView->finishActiveStroke();
         freezeW3CWidgets(true);
         mActiveScene->clearContent(UBGraphicsScene::clearItemsAndAnnotations);
         updateActionStates();
@@ -2280,15 +2395,16 @@ void UBBoardController::clearAllScenes()
 
     const int pageTotal = proxy->pageCount();
     const bool confirmed = mMainWindow->yesNoQuestion(
-            tr("Clear All Pages"),
-            tr("Clear the content of all %1 pages? This action cannot be undone.")
-                    .arg(pageTotal),
+            QStringLiteral("清空全部 %1 页？").arg(pageTotal),
+            QStringLiteral("将清空当前文档全部 %1 页的笔迹和对象，保留页面和背景。"
+                           "此操作无法撤销，确定继续吗？").arg(pageTotal),
             mMainWindow->actionClearPage->icon().pixmap(QSize(64, 64)));
     if (!confirmed)
         return;
 
     QApplication::setOverrideCursor(QCursor(Qt::WaitCursor));
     persistCurrentScene(false, true);
+    ClearUndoStack();
 
     const int activeIndex = mActiveSceneIndex;
     const std::shared_ptr<UBDocument> document = UBDocument::getDocument(proxy);
@@ -2305,6 +2421,7 @@ void UBBoardController::clearAllScenes()
             continue;
 
         scene->clearContent(UBGraphicsScene::clearItemsAndAnnotations);
+        releaseHistory(UBApplication::undoStack, scene.get());
         document->persistPage(scene, pageIndex, false, true);
     }
 
@@ -2448,8 +2565,6 @@ void UBBoardController::centerRestore()
 {
     // reset transformation and scrollbar values
     centerOn({0, 0});
-    mControlView->centerOn({0, 0});
-
 #if (QT_VERSION < QT_VERSION_CHECK(6, 0, 0))
     // workaround: foreground not repainted after scrolling on Qt5 (fixed in Qt6)
     // setForegroundBrush internally invokes the private function uopdateAll() unconditionally
@@ -2463,30 +2578,65 @@ void UBBoardController::centerRestore()
 
 void UBBoardController::centerOn(QPointF scenePoint) const
 {
-    // centerOn without using scroll bars
-    const auto before = mControlView->transform();
-
-    // create a transformation with the same scaling where the scenePoint is in the center
-    QTransform after;
-    after.scale(before.m11(), before.m22());
-    after.translate(-scenePoint.x(), -scenePoint.y());
-    mControlView->setTransform(after);
-
+    // Rebase both scroll and translation. Using stored scrollbar pixels after a
+    // resize changes the logical center, especially at non-default zoom.
+    const qreal scale = mControlView->transform().m11();
+    if (scale <= 0 || !qIsFinite(scale))
+        return;
+    // Map the requested point onto the exact viewport center. Qt's integer
+    // scrollbars alone otherwise lose half a pixel on every odd-sized resize.
+    const QSizeF size = mControlView->viewport()->size();
+    QTransform transform;
+    transform.translate(size.width() / 2., size.height() / 2.);
+    transform.scale(scale, scale);
+    transform.translate(-scenePoint.x(), -scenePoint.y());
+    const QSizeF span = size * (10. / qMin(scale, 1.));
+    mControlView->setSceneRect(QRectF(scenePoint - QPointF(span.width()/2, span.height()/2), span));
+    mControlView->setTransform(transform);
+    mControlView->centerOn(scenePoint);
+    mControlView->horizontalScrollBar()->setValue(0);
+    mControlView->verticalScrollBar()->setValue(0);
     if (UBApplication::applicationController)
-    {
         UBApplication::applicationController->adjustDisplayView();
-    }
 }
 
+void UBBoardController::fitAllContent()
+{
+    if (!mActiveScene || !mControlView || mSystemScaleFactor <= 0)
+        return;
+
+    const QRectF bounds = mActiveScene->annotationsBoundingRect();
+    if (bounds.isEmpty()) {
+        zoomRestore();
+        return;
+    }
+
+    auto* viewport = mControlView->viewport();
+    QRectF area = UBImagePaste::visibleBoard(this).adjusted(24, 24, -24, -24);
+    if (area.width() < 64 || area.height() < 64)
+        area = viewport->rect();
+    const qreal ratio = qMin(area.width() / bounds.width(), area.height() / bounds.height());
+    const qreal factor = qBound(0.01, ratio / mSystemScaleFactor, 1.);
+    const qreal scale = factor * mSystemScaleFactor;
+    const QPointF center = bounds.center() + (QRectF(viewport->rect()).center() - area.center()) / scale;
+    mControlView->setTransform(QTransform::fromScale(scale, scale));
+    centerOn(center);
+    persistViewPositionOnCurrentScene();
+    mActiveScene->setBackgroundZoomFactor(scale);
+    emit zoomChanged(factor);
+    emit controlViewportChanged();
+}
 
 void UBBoardController::zoom(const qreal ratio, QPointF scenePoint)
 {
     qreal currentZoom = ratio * mControlView->transform().m11() / mSystemScaleFactor;
     qreal usedRatio = ratio;
 
-    if (currentZoom > UB_MAX_ZOOM)
+    if (!mActiveScene || !qIsFinite(currentZoom) || currentZoom <= 0.)
+        return;
+    if (currentZoom > UB_MAX_ZOOM || currentZoom < 0.01)
     {
-        currentZoom = UB_MAX_ZOOM;
+        currentZoom = qBound(0.01, currentZoom, qreal(UB_MAX_ZOOM));
         usedRatio = currentZoom * mSystemScaleFactor / mControlView->transform().m11();
     }
 
@@ -2527,44 +2677,31 @@ void UBBoardController::handScroll(qreal dx, qreal dy)
 
 void UBBoardController::persistViewPositionOnCurrentScene() const
 {
-    if (mActiveScene)
-    {
-        // calculate center from transformation
-        const QPointF viewRelativeCenter = mControlView->transform().inverted().map(QPointF{0, 0});
-        UBGraphicsScene::SceneViewState viewState
-        {
-            mControlView->transform().m11() / mSystemScaleFactor,
-            mControlView->horizontalScrollBar()->value(),
-            mControlView->verticalScrollBar()->value(),
-            viewRelativeCenter
-        };
-
-        mActiveScene->setViewState(viewState);
-    }
+    if (!mActiveScene || !mControlView || mControlView->viewport()->size().isEmpty())
+        return;
+    const QSize size = mControlView->viewport()->size();
+    const auto center = mControlView->viewportTransform().inverted().map(
+                QPointF(size.width() / 2., size.height() / 2.));
+    mActiveScene->setViewState({currentZoom(), 0, 0, center});
 }
 
 void UBBoardController::restoreViewPositionOnCurrentScene() const
 {
-    if (mActiveScene)
-    {
-        const auto viewState = mActiveScene->viewState();
-        mControlView->horizontalScrollBar()->setValue(viewState.horizontalPosition);
-        mControlView->verticalScrollBar()->setValue(viewState.verticalPostition);
-        QTransform transform;
-        double scale = viewState.zoomFactor * mSystemScaleFactor;
-        transform.scale(scale, scale);
-        mControlView->setTransform(transform);
-        centerOn(viewState.mLastSceneCenter);
-    }
+    if (!mActiveScene)
+        return;
+    const auto state = mActiveScene->viewState();
+    const qreal scale = state.zoomFactor * mSystemScaleFactor;
+    if (scale <= 0 || !qIsFinite(scale))
+        return;
+    mControlView->setTransform(QTransform::fromScale(scale, scale));
+    centerOn(state.mLastSceneCenter);
 }
 
 void UBBoardController::previousScene()
 {
     if (mActiveSceneIndex > 0)
     {
-        QApplication::setOverrideCursor(QCursor(Qt::WaitCursor));
-        setActiveDocumentScene(mActiveSceneIndex - 1);
-        QApplication::restoreOverrideCursor();
+        openReadablePage(selectedDocument(), mActiveSceneIndex - 1, PageSearch::Backward);
     }
 
     updateActionStates();
@@ -2575,9 +2712,7 @@ void UBBoardController::nextScene()
 {
     if (mActiveSceneIndex < selectedDocument()->pageCount() - 1)
     {
-        QApplication::setOverrideCursor(QCursor(Qt::WaitCursor));
-        setActiveDocumentScene(mActiveSceneIndex + 1);
-        QApplication::restoreOverrideCursor();
+        openReadablePage(selectedDocument(), mActiveSceneIndex + 1, PageSearch::Forward);
     }
 
     updateActionStates();
@@ -2588,9 +2723,7 @@ void UBBoardController::firstScene()
 {
     if (mActiveSceneIndex > 0)
     {
-        QApplication::setOverrideCursor(QCursor(Qt::WaitCursor));
-        setActiveDocumentScene(0);
-        QApplication::restoreOverrideCursor();
+        openReadablePage(selectedDocument(), 0, PageSearch::Forward);
     }
 
     updateActionStates();
@@ -2601,9 +2734,7 @@ void UBBoardController::lastScene()
 {
     if (mActiveSceneIndex < selectedDocument()->pageCount() - 1)
     {
-        QApplication::setOverrideCursor(QCursor(Qt::WaitCursor));
-        setActiveDocumentScene(selectedDocument()->pageCount() - 1);
-        QApplication::restoreOverrideCursor();
+        openReadablePage(selectedDocument(), selectedDocument()->pageCount() - 1, PageSearch::Backward);
     }
 
     updateActionStates();
@@ -2853,6 +2984,12 @@ UBItem *UBBoardController::downloadFinished(bool pSuccess, QUrl sourceUrl, QUrl 
             else
                 mediaVideoItem->setSourceUrl(contentUrl);
             mediaVideoItem->setUuid(uuid);
+            if (mControlView && sourceUrl.isLocalFile() && pSize.isEmpty()
+                    && QFileInfo(sourceUrl.toLocalFile()).absoluteDir()
+                       == QDir(UBSettings::settings()->applicationVideosLibraryDirectory())) {
+                if (auto *video = dynamic_cast<UBGraphicsVideoItem *>(mediaVideoItem))
+                    video->fitOnInsert(mControlView->mapToScene(mControlView->viewport()->rect()).boundingRect(), pPos);
+            }
             connect(this, SIGNAL(activeSceneChanged()), mediaVideoItem, SLOT(activeSceneChanged()));
         }
 
@@ -3065,7 +3202,7 @@ UBItem *UBBoardController::downloadFinished(bool pSuccess, QUrl sourceUrl, QUrl 
 
         if (document)
         {
-            setActiveDocumentScene(document, document->lastVisitedSceneIndex());
+            openReadablePage(document, document->lastVisitedSceneIndex());
         }
         else
         {
@@ -3081,6 +3218,45 @@ UBItem *UBBoardController::downloadFinished(bool pSuccess, QUrl sourceUrl, QUrl 
     return NULL;
 }
 
+bool UBBoardController::openReadablePage(const std::shared_ptr<UBDocumentProxy>& document,
+                                         int requested, PageSearch search)
+{
+    if (!document)
+        return false;
+
+    const int count = document->pageCount();
+    const int first = qBound(0, requested, qMax(0, count - 1));
+    if (count > 0 && setActiveDocumentScene(document, first))
+        return true;
+
+    // Never substitute another page for an edit. When explicitly opening
+    // history, prefer the next intact page, then look back from the gap.
+    int opened = -1;
+    const auto tryDirection = [&](int step) {
+        for (int i = first + step; i >= 0 && i < count; i += step)
+        {
+            if (setActiveDocumentScene(document, i))
+            {
+                opened = i;
+                break;
+            }
+        }
+    };
+    if (search != PageSearch::Backward)
+        tryDirection(1);
+    if (opened < 0 && search != PageSearch::Forward)
+        tryDirection(-1);
+
+    const auto message = opened >= 0
+        ? QStringLiteral("第 %1 页缺失或损坏，已打开第 %2 页。原文件已保留。").arg(first + 1).arg(opened + 1)
+        : search == PageSearch::Either
+            ? QStringLiteral("没有找到可读取的页面，原文档已保留。")
+            : QStringLiteral("第 %1 页缺失或损坏，已保留当前页面。").arg(first + 1);
+    // At startup the message widgets may not yet exist.
+    QTimer::singleShot(0, this, [message] { UBApplication::showMessage(message); });
+    return opened >= 0;
+}
+
 std::shared_ptr<UBGraphicsScene> UBBoardController::setActiveDocumentScene(int pSceneIndex)
 {
     return setActiveDocumentScene(selectedDocument(), pSceneIndex);
@@ -3088,6 +3264,10 @@ std::shared_ptr<UBGraphicsScene> UBBoardController::setActiveDocumentScene(int p
 
 std::shared_ptr<UBGraphicsScene> UBBoardController::setActiveDocumentScene(std::shared_ptr<UBDocumentProxy> pDocumentProxy, const int pSceneIndex, bool forceReload, bool onImport)
 {
+    if (!pDocumentProxy || pSceneIndex < 0 || pDocumentProxy->pageCount() <= 0)
+        return nullptr;
+
+    if (mControlView) mControlView->finishActiveStroke();
     UBApplication::setOverrideCursor(QCursor(Qt::WaitCursor));
     persistViewPositionOnCurrentScene();
 
@@ -3108,11 +3288,9 @@ std::shared_ptr<UBGraphicsScene> UBBoardController::setActiveDocumentScene(std::
         {
             persistCurrentScene();
             freezeW3CWidgets(true);
-            ClearUndoStack();
-        }else
-        {
-            UBApplication::undoStack->clear();
         }
+
+        activatePageHistory(targetScene, documentChange || onImport);
 
         if (mActiveScene) mActiveScene->hideLaserPointer();
         mActiveScene = targetScene;
@@ -3127,13 +3305,10 @@ std::shared_ptr<UBGraphicsScene> UBBoardController::setActiveDocumentScene(std::
 
         updateSystemScaleFactor();
 
-        if (mControlView->scene())
-        {
-            disconnect(UBApplication::undoStack.data(), SIGNAL(indexChanged(int)), mControlView->scene().get(), SLOT(updateSelectionFrameWrapper(int)));
-        }
-
         mControlView->setScene(mActiveScene.get());
-        connect(UBApplication::undoStack.data(), SIGNAL(indexChanged(int)), mControlView->scene().get(), SLOT(updateSelectionFrameWrapper(int)));
+        connect(UBApplication::undoStack.data(), SIGNAL(indexChanged(int)), mActiveScene.get(),
+                SLOT(updateSelectionFrameWrapper(int)), Qt::UniqueConnection);
+        undoRedoStateChange(UBApplication::undoStack->canUndo());
 
         mDisplayView->setScene(mActiveScene.get());
         mActiveScene->setBackgroundZoomFactor(mControlView->transform().m11());
@@ -3158,7 +3333,19 @@ std::shared_ptr<UBGraphicsScene> UBBoardController::setActiveDocumentScene(std::
 
         if (sceneChange)
         {
+            const auto items = mActiveScene->items();
+            mCacheWidgetIsEnabled = std::any_of(items.cbegin(), items.cend(), [](const QGraphicsItem *item) {
+                return item->type() == UBGraphicsItemType::cacheItemType && item->isVisible();
+            });
             emit activeSceneChanged();
+            if (targetScene->property("unavailablePdfPage").toBool())
+            {
+                // Preloading a neighbouring page must not interrupt the lesson.
+                QTimer::singleShot(0, this, [this, page = std::weak_ptr<UBGraphicsScene>(targetScene)] {
+                    if (mActiveScene && mActiveScene == page.lock())
+                        UBApplication::showMessage(QStringLiteral("本页有 PDF 附件无法显示，请检查原文件和页码。"));
+                });
+            }
         }
 
         pDocumentProxy->setLastVisitedSceneIndex(mActiveSceneIndex);
@@ -3208,11 +3395,9 @@ void UBBoardController::findUniquesItems(const QUndoCommand *parent, QSet<QGraph
         return;
     }
 
-    const UBUndoCommand *undoCmd = static_cast<const UBUndoCommand*>(parent);
-    if(undoCmd->getType() != UBUndoType::undotype_GRAPHICITEM)
+    const auto *cmd = dynamic_cast<const UBGraphicsItemUndoCommand*>(parent);
+    if (!cmd)
         return;
-
-    const UBGraphicsItemUndoCommand *cmd = dynamic_cast<const UBGraphicsItemUndoCommand*>(parent);
 
     // go through all added and removed objects, for create list of unique objects
     // grouped items will be deleted by groups, so we don't need do delete that items.
@@ -3245,11 +3430,93 @@ void UBBoardController::findUniquesItems(const QUndoCommand *parent, QSet<QGraph
 
 void UBBoardController::ClearUndoStack()
 {
-    QSet<QGraphicsItem*> uniqueItems;
-    // go through all stack command
-    for (int i = 0; i < UBApplication::undoStack->count(); i++) {
-        findUniquesItems(UBApplication::undoStack->command(i), uniqueItems);
+    while (!mPageHistories.isEmpty())
+        discardInactiveHistory(0);
+    releaseHistory(UBApplication::undoStack, mActiveScene.get());
+}
+
+void UBBoardController::discardInactiveHistory(int index)
+{
+    const auto page = mPageHistories.takeAt(index);
+    releaseHistory(page.stack, page.scene.get());
+    delete page.stack.data();
+}
+
+qint64 UBBoardController::estimateHistorySize(const QUndoStack* stack)
+{
+    // Conservative weight, not a second copy of the bitmaps. Ink commands
+    // may reference many small polygons; image commands typically cost more.
+    QSet<QGraphicsItem*> items;
+    for (int i = 0; i < stack->count(); ++i)
+        findUniquesItems(stack->command(i), items);
+    qint64 bytes = 1024LL * (stack->count() + items.size());
+    for (auto* item : items) {
+        if (auto* pix = dynamic_cast<QGraphicsPixmapItem*>(item)) {
+            const QPixmap image = pix->pixmap();
+            bytes += 4LL * image.width() * image.height();
+        }
     }
+    return bytes;
+}
+
+void UBBoardController::activatePageHistory(const std::shared_ptr<UBGraphicsScene>& target,
+                                             bool reset)
+{
+    auto* stack = UBApplication::undoStack.data();
+    if (mActiveScene) {
+        disconnect(stack, SIGNAL(indexChanged(int)), mActiveScene.get(),
+                   SLOT(updateSelectionFrameWrapper(int)));
+    }
+    disconnect(stack, &QUndoStack::canUndoChanged, this, &UBBoardController::undoRedoStateChange);
+    disconnect(stack, &QUndoStack::canRedoChanged, this, &UBBoardController::undoRedoStateChange);
+
+    // Never key commands by page index: reordering and deletion reuse indexes.
+    // Each entry owns the original scene while its commands hold item pointers.
+    if (reset || !mActiveScene) {
+        ClearUndoStack();
+    } else if (target != mActiveScene) {
+        QUndoStack* incoming = nullptr;
+        for (int i = mPageHistories.size() - 1; i >= 0; --i) {
+            const auto& page = mPageHistories.at(i);
+            if (page.scene->document() != target->document())
+                discardInactiveHistory(i); // moved to trash
+            else if (page.scene == target)
+                incoming = mPageHistories.takeAt(i).stack.data();
+        }
+
+        if (stack->count() && mActiveScene->document() == target->document()) {
+            const qint64 weight = estimateHistorySize(stack);
+            mPageHistories.append({mActiveScene, stack, weight});
+            if (!incoming)
+                incoming = new QUndoStack(stack->parent());
+        } else {
+            releaseHistory(stack, mActiveScene.get());
+            if (incoming)
+                delete stack;
+            else
+                incoming = stack;
+        }
+        UBApplication::undoStack = stack = incoming;
+        qint64 bytes = 0;
+        for (const auto& page : std::as_const(mPageHistories))
+            bytes += page.bytes;
+        while (mPageHistories.size() > 8 || bytes > 96LL * 1024 * 1024) {
+            bytes -= mPageHistories.first().bytes;
+            discardInactiveHistory(0);
+        }
+    }
+
+    connect(stack, &QUndoStack::canUndoChanged, this, &UBBoardController::undoRedoStateChange);
+    connect(stack, &QUndoStack::canRedoChanged, this, &UBBoardController::undoRedoStateChange);
+}
+
+void UBBoardController::releaseHistory(QUndoStack* stack, UBGraphicsScene* owningScene)
+{
+    if (!stack || !stack->count())
+        return;
+    QSet<QGraphicsItem*> uniqueItems;
+    for (int i = 0; i < stack->count(); ++i)
+        findUniquesItems(stack->command(i), uniqueItems);
 
     // Get items from clipboard in order not to delete an item that was cut
     // (using source URL of graphics items as a surrogate for equality testing)
@@ -3286,15 +3553,14 @@ void UBBoardController::ClearUndoStack()
 
         if(!scene && !inClipboard)
         {
-            if (!mActiveScene->deleteItem(item)){
+            if (owningScene && !owningScene->deleteItem(item)){
                 delete item;
                 item = 0;
             }
         }
     }
 
-    // clear stack, and command list
-    UBApplication::undoStack->clear();
+    stack->clear();
 }
 
 void UBBoardController::adjustDisplayViews()
@@ -3349,11 +3615,8 @@ void UBBoardController::boardViewResized(QResizeEvent* event)
 
     updateSystemScaleFactor();
 
-    mControlView->centerOn(0,0);
-
     if (mDisplayView && UBApplication::displayManager->hasDisplay()) {
         UBApplication::applicationController->adjustDisplayView();
-        mDisplayView->centerOn(0,0);
         setBoxing(mDisplayView->geometry());
     }
 
@@ -3364,7 +3627,10 @@ void UBBoardController::boardViewResized(QResizeEvent* event)
     positionPageNavigationControl();
     positionUndoRedoControl();
 
-    UBApplication::boardController->controlView()->scene()->moveMagnifier();
+    if (mActiveScene) {
+        mActiveScene->moveMagnifier();
+        emit controlViewportChanged();
+    }
 
 }
 
@@ -3415,9 +3681,11 @@ void UBBoardController::updateActionStates()
     mMainWindow->actionBack->setEnabled(selectedDocument() && (mActiveSceneIndex > 0));
     mMainWindow->actionForward->setEnabled(selectedDocument() && (mActiveSceneIndex < selectedDocument()->pageCount() - 1));
     mMainWindow->actionErase->setEnabled(mActiveScene && !mActiveScene->isEmpty());
-    if (mClearAllPagesAction)
-        mClearAllPagesAction->setEnabled(selectedDocument()
-                && selectedDocument()->pageCount() > 0);
+    if (mClearAllPagesAction) {
+        const int count = selectedDocument() ? selectedDocument()->pageCount() : 0;
+        mClearAllPagesAction->setEnabled(count > 0);
+        mClearAllPagesAction->setText(QStringLiteral("清空全部 %1 页…").arg(count));
+    }
     updatePageNavigationControl();
 }
 
@@ -3491,6 +3759,31 @@ void UBBoardController::closing()
 #endif
 }
 
+// isEmpty() deliberately ignores interactive tools. Unlike a pointer or
+// eraser cursor, visible measuring instruments are saved in the page SVG.
+static bool hasSavedInstrument(const UBGraphicsScene &page)
+{
+    const auto items = page.items();
+    for (const auto *item : items)
+    {
+        if (!item->isVisible())
+            continue;
+        switch (item->type())
+        {
+        case UBGraphicsItemType::RulerItemType:
+        case UBGraphicsItemType::TriangleItemType:
+        case UBGraphicsItemType::ProtractorItemType:
+        case UBGraphicsItemType::CompassItemType:
+        case UBGraphicsItemType::AxesItemType:
+        case UBGraphicsItemType::cacheItemType:
+            return true;
+        default:
+            break;
+        }
+    }
+    return false;
+}
+
 void UBBoardController::lastWindowClosed()
 {
     if (!mCleanupDone)
@@ -3502,7 +3795,8 @@ void UBBoardController::lastWindowClosed()
             // timestamps can also compare equal within the same clock tick.
             if (initialDocumentScene()->document()->pageCount() == 1
                     && initialDocumentScene()->isEmpty()
-                    && (initialDocumentScene()->document()->documentDate() == initialDocumentScene()->document()->lastUpdate()))
+                    && (initialDocumentScene()->document()->documentDate() == initialDocumentScene()->document()->lastUpdate())
+                    && !hasSavedInstrument(*initialDocumentScene()))
             {
                 // intial scene or document have not been modified at all, so we can delete the document.
                 UBPersistenceManager::persistenceManager()->deleteDocument(initialDocumentScene()->document());
@@ -3720,7 +4014,8 @@ void UBBoardController::show()
 void UBBoardController::persistCurrentScene(bool isAnAutomaticBackup, bool forceImmediateSave)
 {
     if(UBPersistenceManager::persistenceManager()
-            && selectedDocument() && mActiveScene && mActiveSceneIndex != mDeletingSceneIndex
+            && selectedDocument() && mActiveScene && mActiveScene->document() == selectedDocument()
+            && mActiveSceneIndex != mDeletingSceneIndex
             && (mActiveSceneIndex >= 0) && mActiveSceneIndex != mMovingSceneIndex)
     {
         mActiveScene->saveWidgetSnapshots();
@@ -3735,7 +4030,7 @@ void UBBoardController::persistCurrentScene(bool isAnAutomaticBackup, bool force
 
 void UBBoardController::updateSystemScaleFactor()
 {
-    if (mActiveScene)
+    if (mActiveScene && !controlView()->size().isEmpty())
     {
         qreal newScaleFactor = 1.0;
         QSize pageNominalSize = mActiveScene->nominalSize();
@@ -3838,10 +4133,9 @@ void UBBoardController::setPageSize(QSize newSize, bool borderless)
 
 void UBBoardController::notifyCache(bool visible)
 {
+    mCacheWidgetIsEnabled = visible;
     if(visible)
         emit cacheEnabled();
-
-    mCacheWidgetIsEnabled = visible;
 }
 
 void UBBoardController::updatePageSizeState()
@@ -4120,8 +4414,13 @@ void UBBoardController::paste()
     if (!mControlView || !mActiveScene || !selectedDocument())
         return;
 
-    QClipboard *clipboard = QApplication::clipboard();
-    processMimeData(clipboard->mimeData(), mControlView->pastePosition());
+    const QMimeData* mime = QApplication::clipboard()->mimeData();
+    if (!mime)
+        return;
+    const QPointF anchor = mControlView->pastePosition();
+    if (UBImagePaste::handle(this, mime, anchor))
+        return;
+    processMimeData(mime, anchor);
 
     QDateTime now = QDateTime::currentDateTime();
     selectedDocument()->setMetaData(UBSettings::documentUpdatedAt, UBStringUtils::toUtcIsoDateTime(now));

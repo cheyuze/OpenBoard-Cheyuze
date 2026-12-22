@@ -175,7 +175,9 @@ public:
     enum eDocumentData{
         DataNode = Qt::UserRole +1,
         CreationDate,
-        UpdateDate
+        UpdateDate,
+        PageCount,
+        DocumentSummary
     };
 
     UBDocumentTreeModel(QObject *parent = 0);
@@ -375,7 +377,8 @@ protected:
     QWidget *createEditor(QWidget *parent, const QStyleOptionViewItem &option, const QModelIndex &index) const;
     void setEditorData(QWidget *editor, const QModelIndex &index) const;
     void setModelData(QWidget *editor, QAbstractItemModel *model, const QModelIndex &index) const;
-    void paint(QPainter * painter, const QStyleOptionViewItem & option, const QModelIndex &index) const;
+    QSize sizeHint(const QStyleOptionViewItem &option, const QModelIndex &index) const override;
+    void paint(QPainter *painter, const QStyleOptionViewItem &option, const QModelIndex &index) const override;
 
 private:
     mutable QStringList mExistingFileNames;

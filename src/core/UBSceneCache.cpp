@@ -197,7 +197,6 @@ void UBSceneCache::moveScene(std::shared_ptr<UBDocumentProxy> proxy, int sourceI
     if (hasEntry)
     {
         insertEntry(keyTarget, entry);
-        mCachedKeyFIFO.enqueue(keyTarget);
     }
     else if (mSceneCache.contains(keyTarget))
     {
@@ -222,6 +221,9 @@ void UBSceneCache::reassignDocProxy(std::shared_ptr<UBDocumentProxy> newDocument
 
         UBSceneCacheID sourceKey(oldDocument, i);
         auto entry = mSceneCache.value(sourceKey);
+
+        if (!entry)
+            continue; // A document can contain more pages than the cache.
 
         if (entry->isSceneAvailable())
         {
@@ -257,6 +259,7 @@ void UBSceneCache::internalMoveScene(std::shared_ptr<UBDocumentProxy> proxy, int
 
         UBSceneCacheID targetKey(proxy, targetIndex);
         mSceneCache.insert(targetKey, scene);
+        mCachedKeyFIFO.removeAll(targetKey);
         mCachedKeyFIFO.enqueue(targetKey);
 
     }
@@ -279,13 +282,15 @@ void UBSceneCache::insertEntry(UBSceneCacheID key, std::shared_ptr<SceneCacheEnt
     mCachedKeyFIFO.enqueue(key);
 
     // remove LRU entries if cache size grows beyond limit
-    auto entries = mCachedKeyFIFO.size();
-
-    while (entries-- > UBSettings::settings()->pageCacheSize->get().toInt())
+    auto remaining = mCachedKeyFIFO.size();
+    const int limit = qMax(2, UBSettings::settings()->pageCacheSize->get().toInt());
+    while (mCachedKeyFIFO.size() > limit && remaining-- > 0)
     {
-        qDebug() << "cache full, size" << entries;
+        qDebug() << "cache full, size" << mCachedKeyFIFO.size();
         const auto key = mCachedKeyFIFO.dequeue();
         auto entry = mSceneCache.value(key);
+        if (!entry)
+            continue;
 
         // remove if still loading or inactive
         if ((entry->isSceneAvailable() && !entry->scene()->isActive())
@@ -293,10 +298,10 @@ void UBSceneCache::insertEntry(UBSceneCacheID key, std::shared_ptr<SceneCacheEnt
         {
             qDebug() << "removing page" << key.pageIndex << "of" << key.documentProxy->documentFolderName();
             removeScene(key.documentProxy, key.pageIndex);
-            entry = nullptr;
-            qDebug() << "removed page" << key.pageIndex << "of" << key.documentProxy->documentFolderName();
-            break;
+            continue;
         }
+        // Keep the active page tracked so it can be evicted after a switch.
+        mCachedKeyFIFO.enqueue(key);
     }
 }
 
@@ -310,41 +315,33 @@ UBSceneCache::SceneCacheEntry::SceneCacheEntry(std::shared_ptr<UBGraphicsScene> 
     mScene = scene;
 }
 
-UBSceneCache::SceneCacheEntry::~SceneCacheEntry()
-{
-    if (mTimer)
-    {
-        delete mTimer;
-    }
-}
-
 void UBSceneCache::SceneCacheEntry::startLoading()
 {
-    mTimer = new QTimer;
-    QObject::connect(mTimer, &QTimer::timeout, mTimer, [this](){
-        if (UBApplication::isClosing)
+    // The entry owns the timer. Stop it during shutdown, but don't delete it
+    // from inside its own event or leave a stale pointer for the destructor.
+    if (UBApplication::isClosing)
+        return;
+
+    QObject::connect(&mTimer, &QTimer::timeout, &mTimer, [weak = weak_from_this()] {
+        const auto entry = weak.lock();
+        if (!entry)
+            return;
+        const auto context = entry->mContext;
+        if (UBApplication::isClosing || !context)
         {
-            mTimer->stop();
-            delete mTimer;
+            entry->mTimer.stop();
             return;
         }
 
-        if (mContext)
+        context->step();
+        if (context == entry->mContext && context->isFinished())
         {
-            mContext->step();
-
-            if (mContext->isFinished())
-            {
-                mScene = mContext->scene();
-                mContext = nullptr;
-                mTimer->stop();
-                delete mTimer;
-                mTimer = nullptr;
-            }
+            entry->mTimer.stop();
+            entry->mScene = context->scene();
+            entry->mContext.reset();
         }
     });
-
-    mTimer->start();
+    mTimer.start(0);
 }
 
 bool UBSceneCache::SceneCacheEntry::isSceneAvailable() const
@@ -357,12 +354,7 @@ std::shared_ptr<UBGraphicsScene> UBSceneCache::SceneCacheEntry::scene()
     if (mContext && !mScene)
     {
         // finish loading
-        if (mTimer)
-        {
-            mTimer->stop();
-            delete mTimer;
-            mTimer = nullptr;
-        }
+        mTimer.stop();
 
         while (!mContext->isFinished())
         {

@@ -43,8 +43,6 @@ UBDocumentProxy::UBDocumentProxy()
     : mPageCount(0)
     , mPageDpi(0)
     , mPersistencePath("")
-    , mDocumentDateLittleEndian("")
-    , mDocumentUpdatedAtLittleEndian("")
     , mNeedsCleanup(true)
     , mLastVisitedIndex(0)
     , mIsInFavoriteList(false)
@@ -223,10 +221,6 @@ void UBDocumentProxy::setMetaData(const QString& pKey, const QVariant& pValue)
     else
     {
         mMetaDatas.insert(pKey, pValue);
-        if (pKey == UBSettings::documentUpdatedAt)
-        {
-            mDocumentUpdatedAtLittleEndian = "";
-        }
     }
 }
 

@@ -42,8 +42,6 @@
 
 #include "core/memcheck.h"
 
-static QVector<UBGraphicsCache*> mCaches;
-
 UBCachePropertiesWidget::UBCachePropertiesWidget(QWidget *parent, const char *name):UBDockPaletteWidget(parent)
   , mpLayout(NULL)
   , mpCachePropertiesLabel(NULL)
@@ -238,17 +236,18 @@ UBCachePropertiesWidget::~UBCachePropertiesWidget()
 
 void UBCachePropertiesWidget::onCloseClicked()
 {
-    if(!mCaches.empty())
+    auto *board = UBApplication::boardController;
+    auto scene = board ? board->activeScene() : nullptr;
+    if (scene && mpCurrentCache && scene->items().contains(mpCurrentCache))
     {
-        // Remove the current cache from the list
-        mCaches.remove(mCaches.indexOf(mpCurrentCache));
-
-        // Remove the cache from the board
-        UBApplication::boardController->activeScene()->removeItem(mpCurrentCache);
-        mpCurrentCache = NULL;
-
-        emit hideTab(this);
+        auto *cache = mpCurrentCache;
+        mpCurrentCache = nullptr;
+        scene->removeItem(cache);
+        scene->setModified(true);
+        board->notifyCache(false);
+        board->notifyPageChanged();
     }
+    updateCurrentCache();
 }
 
 void UBCachePropertiesWidget::updateCacheColor(QColor color)
@@ -303,61 +302,32 @@ void UBCachePropertiesWidget::updateShapeButtons()
 
 void UBCachePropertiesWidget::updateCurrentCache()
 {
-    bool isBoardMode = false;
-    // this widget can work only on Board mode
-    if( UBApplication::applicationController != NULL )
+    mpCurrentCache = nullptr;
+    auto *app = UBApplication::applicationController;
+    auto *board = UBApplication::boardController;
+    auto scene = board ? board->activeScene() : nullptr;
+    if (scene && (!app || (app->displayMode() == UBApplicationController::Board && !app->isShowingDesktop())))
     {
-        // if app controller is available, and current mode is Board, and no show desktop, than all ok, just process
-        if( UBApplication::applicationController->displayMode() == UBApplicationController::Board &&
-            !UBApplication::applicationController->isShowingDesktop())
-            isBoardMode = true;
-    }
-    // if app controller == null, than we do not know what mode now, so just process
-    else
-        isBoardMode = true;
-
-    if(isBoardMode)
-    {
-        // Get the current page cache
-        QList<QGraphicsItem*> items = UBApplication::boardController->activeScene()->items();
-        foreach(QGraphicsItem* it, items)
+        const auto items = scene->items();
+        for (auto *item : items)
         {
-            if("Cache" == it->data(Qt::UserRole).toString())
-            {
-                setEnabled(true);
-                emit showTab(this);
-                mpCurrentCache = dynamic_cast<UBGraphicsCache*>(it);
-                if((NULL != mpCurrentCache) && (!mCaches.contains(mpCurrentCache)))
-                {
-                    mCaches.append(mpCurrentCache);
-                }
+            auto *cache = qgraphicsitem_cast<UBGraphicsCache *>(item);
+            if (!cache || !cache->isVisible())
+                continue;
 
-                // Update the values of the cache properties
-                mpSizeSlider->setValue(mpCurrentCache->shapeWidth());
-                updateCacheColor(mpCurrentCache->maskColor());
-                switch(mpCurrentCache->maskshape())
-                {
-                    case eMaskShape_Circle:
-                        mpCircleButton->setChecked(true);
-                        mpSquareButton->setChecked(false);
-                        break;
-                    case eMaskShap_Rectangle:
-                        mpCircleButton->setChecked(false);
-                        mpSquareButton->setChecked(true);
-                        break;
-                }
-
-                return;
-            }
+            mpCurrentCache = cache;
+            const QSignalBlocker blocker(mpSizeSlider);
+            mpSizeSlider->setValue(cache->shapeWidth());
+            updateCacheColor(cache->maskColor());
+            mActualShape = cache->maskshape();
+            mpCircleButton->setChecked(mActualShape == eMaskShape_Circle);
+            mpSquareButton->setChecked(mActualShape == eMaskShap_Rectangle);
+            setEnabled(true);
+            emit showTab(this);
+            return;
         }
     }
-
-    // If we fall here, that means:
-    // 1 - that this page has no cache
-    // 2 - we are not in Board mode
-    // 3 - we are in Board mode, but show desktop (as really - Desktop mode)
     emit hideTab(this);
-    mpCurrentCache = NULL;
     setDisabled(true);
 }
 
@@ -371,5 +341,5 @@ void UBCachePropertiesWidget::onSizeChanged(int newSize)
 
 void UBCachePropertiesWidget::onCacheEnabled()
 {
-    emit showTab(this);
+    updateCurrentCache();
 }

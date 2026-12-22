@@ -198,6 +198,7 @@ public:
     mediaType getMediaType() const { return mediaType_Video; }
 
     void setSize(int width, int height);
+    void fitOnInsert(const QRectF &visible, QPointF center);
 
     virtual UBItem* deepCopy() const;
 
@@ -230,6 +231,9 @@ protected:
     void setPlaceholderVisible(bool visible);
 
     bool mHasVideoOutput;
+    QRectF mInsertionView;
+    QPointF mInsertionCenter;
+    bool mInitialFitDone = false;
 };
 
 

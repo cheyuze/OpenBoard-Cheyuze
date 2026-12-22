@@ -48,6 +48,8 @@ class UBPodcastRecordingPalette : public UBActionPalette
     public:
         UBPodcastRecordingPalette(QWidget *parent = 0);
         virtual ~UBPodcastRecordingPalette();
+        void refreshSource();
+        void reveal();
 
     public slots:
 
@@ -76,6 +78,7 @@ class UBPodcastRecordingPalette : public UBActionPalette
         void populateCameraMenu();
 
         QLabel *mTimerLabel;
+        QLabel *mSourceLabel;
         UBVuMeter *mLevelMeter;
         QAction *mCameraAction;
         QAction *mRestartAction;

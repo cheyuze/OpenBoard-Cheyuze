@@ -21,6 +21,7 @@ public:
     int sampleSize() override { return 32; }
     int sampleFormat() override { return 3; } // AV_SAMPLE_FMT_FLT
     static QStringList outputDevices();
+    static QString defaultDeviceName(bool microphone);
 
 private:
     void drain();

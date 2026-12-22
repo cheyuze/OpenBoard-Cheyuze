@@ -631,8 +631,39 @@ void UBGraphicsVideoItem::setSize(int width, int height)
     UBGraphicsMediaItem::setSize(sizeX, sizeY);
 }
 
+void UBGraphicsVideoItem::fitOnInsert(const QRectF &visible, QPointF center)
+{
+    if (visible.isEmpty()) return;
+    mInsertionView = visible;
+    mInsertionCenter = center;
+    setPos(center - rect().center());
+    if (!mVideoItem->nativeSize().isEmpty())
+        videoSizeChanged(mVideoItem->nativeSize());
+}
+
 void UBGraphicsVideoItem::videoSizeChanged(QSizeF newSize)
 {
+    // Native dimensions can arrive after insertion or again on play/resume.
+    // Scale the item, not the decoded frames; the transform is saved in the lesson.
+    if (!newSize.isEmpty() && !mInsertionView.isEmpty()) {
+        const QRectF visible = mInsertionView;
+        mInsertionView = {};
+        mInitialFitDone = true;
+        const bool moved = QLineF(sceneBoundingRect().center(), mInsertionCenter).length() > 1
+                || !transform().isIdentity();
+        if (moved) return;
+        setSize(qRound(newSize.width()), qRound(newSize.height()));
+        const qreal scale = qMin<qreal>(1, qMin(visible.width() * .80 / rect().width(),
+                                                 visible.height() * .72 / rect().height()));
+        setTransform(QTransform::fromScale(scale, scale));
+        const QSizeF size = rect().size() * scale;
+        setPos(qBound(visible.left(), mInsertionCenter.x() - size.width()/2, visible.right() - size.width()),
+               qBound(visible.top(), mInsertionCenter.y() - size.height()/2, visible.bottom() - size.height()));
+        if (Delegate()) Delegate()->positionHandles();
+        return;
+    }
+    if (mInitialFitDone && !newSize.isEmpty()) return;
+
     /* Depending on the platform/video backend, video size information becomes
      * available at different times (either when the file is loaded, or when
      * playback begins), so this slot is needed to resize the video item as

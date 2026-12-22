@@ -2,7 +2,7 @@ body {
   background-color: transparent;
   overflow: hidden;
   margin: 0;
-  font-family: sans-serif;
+  font-family: "Microsoft YaHei UI", sans-serif;
 }
 
 html, body, .container {
@@ -40,7 +40,7 @@ video {
   display: table-cell;
   margin: 0;
   padding: 0;
-  background-color: #ccc;
+  background-color: #f3f7fc;
   text-align: center;
   vertical-align: middle;
 }
@@ -53,9 +53,11 @@ video {
 .button {
   align-items: center;
   background-color: #fff;
-  border-color: #dbdbdb;
+  border: 1px solid #becde3;
+  min-height: 36px;
+  cursor: pointer;
   border-width: 1px;
-  color: #363636;
+  color: #203046;
   justify-content: center;
   text-align: center;
   border-radius: 8px;
@@ -125,7 +127,7 @@ video {
 
 .nocamera {
   display: none;
-  background-color: #ccc;
+  background-color: #f3f7fc;
   justify-content: center;
   height: 100%;
 }
@@ -141,9 +143,12 @@ video {
   display: none;
   position: absolute;
   right: 0;
-  background-color: #f1f1f1;
+  background-color: white;
   min-width: 160px;
-  box-shadow: 0px 8px 16px 0px rgba(0,0,0,0.2);
+  border-radius: 8px;
+  border: 1px solid #cbd6e5;
+  padding: 4px;
+  font-size: 14px;
   z-index: 4;
 }
 
@@ -153,16 +158,18 @@ video {
 
 /* Links inside the dropdown */
 .dropdown-content div {
-  color: black;
-  padding: 6px 8px;
+  color: #203046;
+  cursor: pointer;
+  border-radius: 6px;
+  padding: 8px 10px;
   text-decoration: none;
   text-align: left;
 }
 
 /* Change color of dropdown links on hover */
-.dropdown-content div:hover {background-color: #ddd;}
-.dropdown:hover .button {background-color: #ddd;}
-.button:hover {background-color: #ddd;}
+.dropdown-content div:hover {color: #1d4ed8; background-color: #eaf1ff;}
+.dropdown:hover .button {color: #1d4ed8; background-color: #eaf1ff;}
+.button:hover {color: #1d4ed8; background-color: #eaf1ff;}
 
 /* Show the dropdown menu on hover */
 .dropdown:hover .dropdown-content {display: block;}

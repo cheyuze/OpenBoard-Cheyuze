@@ -56,7 +56,9 @@ bool UBCleanScreenRecording::isControlWindow(QWidget *widget) const
     // Menus/tooltips are separate native windows, including nested popups
     // created only after recording starts. Limit this to our Qt process.
     if (widget->windowType() == Qt::Popup || widget->windowType() == Qt::ToolTip
-            || widget->inherits("UBFloatingPalette") || widget->inherits("UBDockPalette"))
+            || widget->inherits("UBFloatingPalette") || widget->inherits("UBDockPalette")
+            // The first camera window may be created after recording starts.
+            || widget->inherits("UBCameraPreviewWindow"))
         return true;
     for (QWidget *owner = widget; owner; owner = owner->parentWidget())
         if (mRoots.contains(owner)) return true;

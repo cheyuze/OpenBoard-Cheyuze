@@ -930,37 +930,6 @@ QFrame#ubBoardUndoRedoControl
     border-radius: 11px;
 }
 
-QToolButton#ubBoardZoomOutButton,
-QToolButton#ubBoardZoomInButton
-{
-    color: #34445b;
-    background-color: transparent;
-    border: none;
-    border-radius: 6px;
-    font-size: 20px;
-    font-weight: 600;
-    padding: 0px;
-}
-
-QToolButton#ubBoardZoomOutButton:hover,
-QToolButton#ubBoardZoomInButton:hover
-{
-    color: #174ea6;
-    background-color: rgba(211, 226, 247, 205);
-}
-
-QToolButton#ubBoardZoomOutButton:pressed,
-QToolButton#ubBoardZoomInButton:pressed
-{
-    background-color: rgba(181, 207, 241, 220);
-}
-
-QToolButton#ubBoardZoomOutButton:disabled,
-QToolButton#ubBoardZoomInButton:disabled
-{
-    color: rgba(91, 106, 126, 90);
-}
-
 QToolButton#ubBoardPreviousPageButton,
 QToolButton#ubBoardNextPageButton
 {
@@ -1043,50 +1012,6 @@ QFrame#ubBottomQuickSeparator
     color: rgba(125, 143, 168, 105);
     background-color: rgba(125, 143, 168, 105);
     border: none;
-}
-
-QSlider#ubBoardZoomSlider
-{
-    min-height: 24px;
-    background: transparent;
-}
-
-QSlider#ubBoardZoomSlider::groove:horizontal
-{
-    height: 4px;
-    background: rgba(122, 139, 160, 120);
-    border-radius: 2px;
-}
-
-QSlider#ubBoardZoomSlider::sub-page:horizontal
-{
-    background: rgba(54, 112, 191, 190);
-    border-radius: 2px;
-}
-
-QSlider#ubBoardZoomSlider::handle:horizontal
-{
-    width: 14px;
-    height: 14px;
-    margin: -5px 0px;
-    background: #ffffff;
-    border: 2px solid #3976c2;
-    border-radius: 8px;
-}
-
-QSlider#ubBoardZoomSlider::handle:horizontal:hover
-{
-    background: #eaf2ff;
-    border-color: #174ea6;
-}
-
-QLabel#ubBoardZoomLabel
-{
-    color: #34445b;
-    background: transparent;
-    border: none;
-    font-size: 12px;
-    font-weight: 600;
 }
 
 QLabel#ubBoardPageNavigationLabel
@@ -1200,15 +1125,13 @@ QFrame#ubBoardPageNavigationControl {
 }
 QToolButton#ubBoardPreviousPageButton, QToolButton#ubBoardNextPageButton,
 QToolButton#ubBoardUndoButton, QToolButton#ubBoardRedoButton,
-QToolButton#ubBoardCaptureButton, QToolButton#ubBoardKeyboardButton,
-QToolButton#ubBoardZoomOutButton, QToolButton#ubBoardZoomInButton {
+QToolButton#ubBoardCaptureButton, QToolButton#ubBoardKeyboardButton {
     color: #526174; background: transparent; border: 1px solid transparent;
     border-radius: 7px; font-size: 11px; font-weight: 400;
 }
 QToolButton#ubBoardPreviousPageButton:hover, QToolButton#ubBoardNextPageButton:hover,
 QToolButton#ubBoardUndoButton:hover, QToolButton#ubBoardRedoButton:hover,
-QToolButton#ubBoardCaptureButton:hover, QToolButton#ubBoardKeyboardButton:hover,
-QToolButton#ubBoardZoomOutButton:hover, QToolButton#ubBoardZoomInButton:hover {
+QToolButton#ubBoardCaptureButton:hover, QToolButton#ubBoardKeyboardButton:hover {
     color: #1d4ed8; background: #eaf1ff; border-color: transparent;
 }
 QToolButton#ubBoardPreviousPageButton:pressed, QToolButton#ubBoardNextPageButton:pressed,
@@ -1218,18 +1141,16 @@ QToolButton#ubBoardCaptureButton:checked, QToolButton#ubBoardKeyboardButton:chec
 }
 QToolButton#ubBoardPreviousPageButton:disabled, QToolButton#ubBoardNextPageButton:disabled,
 QToolButton#ubBoardUndoButton:disabled, QToolButton#ubBoardRedoButton:disabled,
-QToolButton#ubBoardCaptureButton:disabled, QToolButton#ubBoardKeyboardButton:disabled,
-QToolButton#ubBoardZoomOutButton:disabled, QToolButton#ubBoardZoomInButton:disabled {
+QToolButton#ubBoardCaptureButton:disabled, QToolButton#ubBoardKeyboardButton:disabled {
     color: #b8c1cd; background: transparent; border-color: transparent;
 }
 QLabel#ubBoardZoomLabel, QLabel#ubBoardPageNavigationLabel {
     color: #334660; font-size: 12px; font-weight: 600; background: transparent; border: none;
 }
 QFrame#ubBottomQuickSeparator { background: #dbe2eb; border: none; }
-QSlider#ubBoardZoomSlider::groove:horizontal { height: 4px; background: #e2e7ee; border-radius: 2px; }
-QSlider#ubBoardZoomSlider::sub-page:horizontal { background: #2563eb; border-radius: 2px; }
-QSlider#ubBoardZoomSlider::handle:horizontal {
-    width: 12px; height: 12px; margin: -5px 0px; border: 1px solid #2563eb;
-    background: #2563eb; border-radius: 7px;
+QLabel#ubBoardZoomLabel {
+    font-size: 14px; border: 1px solid transparent; border-radius: 11px;
 }
-QSlider#ubBoardZoomSlider::handle:horizontal:hover { background: #1d4ed8; border-color: #1d4ed8; }
+QLabel#ubBoardZoomLabel:hover, QLabel#ubBoardZoomLabel:focus {
+    color: #1d4ed8; background: #eaf1ff; border-color: #94b5f7;
+}

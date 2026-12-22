@@ -1,6 +1,6 @@
 # OpenBoard 车厘子定制版
 
-Version 2.0.0 is based on OpenBoard 1.7.7, with Windows-focused changes for
+Version 2.1.0 is based on OpenBoard 1.7.7, with Windows-focused changes for
 classroom screen recording and whiteboard stability:
 
 1. Board mode opens in a normal resizable window on Windows.
@@ -66,8 +66,10 @@ classroom screen recording and whiteboard stability:
     16:9/4:3 choices and existing page formats are preserved. The release-notes
     title is “体验优化”, retaining the Yach contact and adding the requested
     teaching-training feedback form, opened in the default browser.
-    Stable release distribution uses GitHub and the existing website mirror;
-    publishing does not replace the installed application on this computer.
+    Packaging does not publish a release or replace the installed application.
+17. Version 2.1.0 adds a borderless canvas overview, camera inclusion in
+    desktop recording, and separate organizational contacts and email in the
+    startup notes. See RELEASE_NOTES.md for the controls and recovery changes.
 
 OpenBoard remains licensed under GPLv3 with its OpenSSL linking exception; see
 `LICENSE` and `COPYRIGHT`. FFmpeg is distributed separately under its own

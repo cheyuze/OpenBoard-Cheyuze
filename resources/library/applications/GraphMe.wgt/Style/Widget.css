@@ -1,6 +1,6 @@
 body{
    background-color: transparent;
-   font-family: Sans-Serif;
+   font-family: "Microsoft YaHei UI", sans-serif;
 }
 table tr td{
 	padding: 0px;
@@ -118,6 +118,71 @@ html, body{
 #inputRapide{
 	width: 270px;
 }
+
+/* Use the whiteboard controls without changing user-selected graph colors. */
+body #divInputRapide, body #menuFonctions3D {
+    background: #f7f9fc;
+    box-shadow: none;
+    border: 1px solid #cbd6e5;
+    color: #203046;
+    border-radius: 8px;
+}
+#divInputRapide input, #menuFonctions3D input {
+    box-sizing: border-box;
+    height: 30px;
+    padding-inline: 8px;
+    color: #203046;
+    background: white;
+    border: 1px solid #cbd6e5;
+    border-radius: 5px;
+    font-family: "Microsoft YaHei UI", sans-serif;
+}
+#divInputRapide input[type="button"], #menuFonctions3D input[type="button"] {
+    background: #2563eb;
+    border-color: #2563eb;
+    color: white;
+    cursor: pointer;
+}
+#divInputRapide input[type="button"]:hover { background: #1d4ed8; }
+body #haut .ongletHaut, body #haut .miniBouton {
+    background: #f7f9fc;
+    color: #203046;
+    text-shadow: none;
+    border-color: #cbd6e5;
+}
+body #haut .ongletHaut:hover, body #haut .miniBouton:hover {
+    background: #eaf1ff;
+    color: #1d4ed8;
+}
+body .menu, body .miniMenu {
+    color: #203046;
+    background: #f7f9fc;
+    border: 1px solid #cbd6e5;
+    border-radius: 9px;
+    box-shadow: none;
+}
+body .menu .ongletMenu span {
+    background: white;
+    color: #354761;
+    border: 1px solid #cbd6e5;
+    text-shadow: none;
+    box-shadow: none;
+}
+body .menu .ongletMenu span:is(.ongletMenuActuel,:hover) {
+    color: #1d4ed8;
+    background: #eaf1ff;
+}
+body .menu :is(input[type="text"],input[type="button"],select) {
+    background: white;
+    color: #203046;
+    border: 1px solid #b8c7db;
+    border-radius: 5px;
+    font: 13px "Microsoft YaHei UI", sans-serif;
+    padding: 2px 4px;
+}
+body .menu input[type="button"] { color: #1d4ed8; cursor: pointer; }
+body .menu input[type="button"]:hover { background: #eaf1ff; }
+body .menu input:disabled { color: #66748a; background: #eef2f8; }
 
 #menuFonctions3D{
 	position: absolute;

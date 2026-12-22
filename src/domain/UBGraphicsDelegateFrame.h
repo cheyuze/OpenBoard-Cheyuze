@@ -102,6 +102,7 @@ class UBGraphicsDelegateFrame: public QGraphicsRectItem, public QObject
         bool mVisible;
         qreal mFrameWidth;
         qreal mNominalFrameWidth;
+        bool mLibraryFrame = false;
         bool mRespectRatio;
 
         qreal mAngle;

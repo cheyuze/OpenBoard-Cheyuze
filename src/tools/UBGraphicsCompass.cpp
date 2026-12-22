@@ -526,7 +526,10 @@ void UBGraphicsCompass::paintAngleDisplay(QPainter *painter)
 
 void UBGraphicsCompass::paintRadiusDisplay(QPainter *painter)
 {
-    double pixelsPerCentimeter = UBApplication::boardController->activeScene()->backgroundGridSize();
+    const auto page = scene();
+    if (!page)
+        return;
+    const double pixelsPerCentimeter = qMax(1, page->backgroundGridSize());
 
     qreal radiusInCentimeters = rect().width() / pixelsPerCentimeter;
     QString format = rect().width() >= sDisplayRadiusUnitMinLength ? "%1 cm" : "%1";

@@ -43,6 +43,8 @@
 #include "api/UBW3CWidgetAPI.h"
 
 #include "board/UBBoardController.h"
+#include "board/UBTeachingCatalog.h"
+#include <QJsonArray>
 #include "board/UBDrawingController.h"
 
 #include "core/memcheck.h"
@@ -55,6 +57,43 @@
 
 #include "web/UBWebController.h"
 #include "web/simplebrowser/webpage.h"
+
+#ifdef Q_OS_WIN
+#include <qt_windows.h>
+#endif
+
+namespace {
+// Qt can copy a lesson to a path that Chromium cannot subsequently open.
+// Shorten only the URL passed to the embedded view. Do not change the saved
+// widget URL, its file name, or the location used for editing / exporting.
+QUrl widgetViewUrl(const QUrl &url)
+{
+#ifdef Q_OS_WIN
+    if (!url.isLocalFile()) return url;
+    const QFileInfo html(url.toLocalFile());
+    const QString folder = html.absolutePath();
+    // Leave room for the page's relative scripts and images too.
+    if (folder.size() < 208 || folder.startsWith("//") || !html.isFile()) return url;
+    const QString native = QStringLiteral("\\\\?\\") + QDir::toNativeSeparators(folder);
+    const auto *source = reinterpret_cast<LPCWSTR>(native.utf16());
+    const DWORD n = GetShortPathNameW(source, nullptr, 0);
+    if (!n || n > 32768) return url;
+    QVarLengthArray<wchar_t, MAX_PATH> buffer(n);
+    const DWORD length = GetShortPathNameW(source, buffer.data(), n);
+    if (length <= 4 || length >= n) return url;
+    const QString shortDir = QString::fromWCharArray(buffer.constData(), length);
+    if (!shortDir.startsWith(QStringLiteral("\\\\?\\")) || shortDir.size() - 4 >= folder.size()) return url;
+    const QString path = QDir::fromNativeSeparators(shortDir.mid(4)) + '/' + html.fileName();
+    if (!QFileInfo(path).isFile()) return url;
+    QUrl result = QUrl::fromLocalFile(path);
+    result.setQuery(url.query());
+    result.setFragment(url.fragment());
+    return result;
+#else
+    return url;
+#endif
+}
+}
 
 bool UBGraphicsWidgetItem::sInlineJavaScriptLoaded = false;
 QStringList UBGraphicsWidgetItem::sInlineJavaScripts;
@@ -223,7 +262,7 @@ void UBGraphicsWidgetItem::loadMainHtml()
 {
     qDebug() << "load main HTML";
     mInitialLoadDone = false;
-    mWebEngineView->load(mMainHtmlUrl);
+    mWebEngineView->load(widgetViewUrl(mMainHtmlUrl));
 }
 
 void UBGraphicsWidgetItem::load(QUrl url)
@@ -896,6 +935,28 @@ void UBGraphicsWidgetItem::mainFrameLoadFinished (bool ok)
     mInitialLoadDone = true;
     mLoadIsErronous = !ok;
 
+    // Only the bundled teaching templates opt in. Leave user widgets, remote
+    // content, help frames and exercise data alone, even for identical file names.
+    if (ok && sourceUrl().isLocalFile() && mWebEngineView->url().isLocalFile()) {
+        const QString key = UBTeaching::bundledPath(sourceUrl().toLocalFile());
+        if (key.startsWith("interactivities/")) {
+            const QString name = UBTeaching::teachingCatalog().value("items").toObject()
+                    .value(key).toObject().value("label").toString();
+            static const auto style = []() -> QString {
+                const QString root = UBPlatformUtils::applicationResourcesDirectory() + "/library/";
+                QFile css(root + "lesson-controls.css"), script(root + "lesson-controls.js");
+                if (!css.open(QIODevice::ReadOnly) || !script.open(QIODevice::ReadOnly)) return {};
+                const QJsonArray args{QString::fromUtf8(css.readAll())};
+                return "(" + QString::fromUtf8(script.readAll()) + ")(..."
+                        + QString::fromUtf8(QJsonDocument(args).toJson(QJsonDocument::Compact)) + ",...";
+            }();
+            if (!name.isEmpty() && !style.isEmpty()) {
+                const auto label = QJsonDocument(QJsonArray{name}).toJson(QJsonDocument::Compact);
+                runScript(style + QString::fromUtf8(label) + ")");
+            }
+        }
+    }
+
 #ifdef Q_OS_MACOS
     //partial workaround for https://bugreports.qt.io/browse/QTBUG-118136 on MacOS
     runScript("el_qtbug_118136 = document.querySelector('input[type=text]'); if (el_qtbug_118136) el_qtbug_118136.focus()");
@@ -982,7 +1043,7 @@ UBGraphicsAppleWidgetItem::UBGraphicsAppleWidgetItem(const QUrl& pWidgetUrl, QGr
     mMainHtmlUrl = pWidgetUrl;
     mMainHtmlUrl.setPath(pWidgetUrl.path() + "/" + mMainHtmlFileName);
 
-    mWebEngineView->load(mMainHtmlUrl);
+    mWebEngineView->load(widgetViewUrl(mMainHtmlUrl));
 
     QPixmap defaultPixmap(pWidgetUrl.toLocalFile() + "/Default.png");
 
@@ -1175,7 +1236,7 @@ UBGraphicsW3CWidgetItem::UBGraphicsW3CWidgetItem(const QUrl& pWidgetUrl, QGraphi
     if (!f.exists())
         mMainHtmlUrl = QUrl(mMainHtmlFileName);
 
-    mWebEngineView->load(mMainHtmlUrl);
+    mWebEngineView->load(widgetViewUrl(mMainHtmlUrl));
 
     mNominalSize = QSize(width, height);
     setMaximumSize(mNominalSize);

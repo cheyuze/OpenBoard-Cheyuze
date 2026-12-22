@@ -44,6 +44,12 @@ foreach ($object in $objects) {
 $testObject = Join-Path $buildPath ($TestName + '.obj')
 $testExe = Join-Path $appPath ('OpenBoard-' + $TestName + '-tests.exe')
 $compile = (Make-Value 'CXXFLAGS').Replace('$(DEFINES)', (Make-Value 'DEFINES')) + ' ' + (Make-Value 'INCPATH')
+if ($TestSource -eq 'release_hints_native.cpp') {
+    $moc = Join-Path (Split-Path -Parent (Make-Value 'QMAKE')) 'moc.exe'
+    & $moc (Join-Path $PSScriptRoot $TestSource) -o (Join-Path $buildPath 'release_hints_native.moc')
+    if ($LASTEXITCODE -ne 0) { throw 'Could not build the desktop URL test receiver' }
+    $compile += ' /I"' + $buildPath + '"'
+}
 $compile += ' /c "' + (Join-Path $PSScriptRoot $TestSource) + '" /Fo"' + $testObject + '"'
 $link = '/NOLOGO /DYNAMICBASE /NXCOMPAT /OPT:REF /OPT:ICF /INCREMENTAL:NO /SUBSYSTEM:CONSOLE /MANIFEST:embed /OUT:"' + $testExe + '"'
 $link += "`r`n" + '"' + $testObject + '"' + "`r`n" + ($objects -join "`r`n") + "`r`n" + (Make-Value 'LIBS')
@@ -84,6 +90,10 @@ try {
     $env:PATH = "$runtimePath;$qtBins;" + $env:PATH
     # Native tray fixtures never access the system clipboard. Existing paste
     # fixtures still refuse anything but the process-local offscreen platform.
+    if ($TestSource -eq 'release_hints_native.cpp') {
+        $saved['OPENBOARD_FILL_TEST_OUTPUT'] = $env:OPENBOARD_FILL_TEST_OUTPUT
+        $env:OPENBOARD_FILL_TEST_OUTPUT = $buildPath
+    }
     $env:QT_QPA_PLATFORM = $Platform
     $env:QT_QPA_PLATFORM_PLUGIN_PATH = Join-Path $qtPlugins 'platforms'
     $env:QTWEBENGINE_RESOURCES_PATH = $qtResources
