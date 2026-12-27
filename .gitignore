@@ -83,6 +83,7 @@ plugins/cffadaptor/objects
 # Translation files #
 #####################
 *.qm
+# Ship the bundled Simplified Chinese Qt translation with the application.
 !resources/i18n/qtbase_zh_CN.qm
 
 

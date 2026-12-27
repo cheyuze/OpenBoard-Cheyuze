@@ -10,6 +10,7 @@ CONFIG += debug_and_release \
 DEFINES += QT_DISABLE_DEPRECATED_BEFORE=0x050900
 DEFINES += QT_DEPRECATED_WARNINGS
 
+# The Windows installer reads the application version from OpenBoard.exe.
 include(version.txt)
 
 VERSION = "$${VERSION_MAJ}.$${VERSION_MIN}.$${VERSION_PATCH}-$${VERSION_TYPE}.$${VERSION_BUILD}"

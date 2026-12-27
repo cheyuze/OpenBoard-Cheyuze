@@ -1,6 +1,4 @@
-#
-# Version
-#
+# Parse version.txt using the same release and prerelease rules as OpenBoard.pro.
 
 file(READ "version.txt" version)
 

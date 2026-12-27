@@ -28,6 +28,7 @@ cmake_minimum_required(VERSION 3.16)
 # Basic project information
 # ==========================================================================
 
+# project() takes the numeric version. UBVERSION also carries prerelease details.
 include(cmake/Version.cmake)
 
 project(openboard
