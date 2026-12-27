@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Existing stable release tag (for example v1.9.1)'
+        description: 'Published stable release tag (vMAJOR.MINOR.PATCH)'
         required: true
         type: string
 

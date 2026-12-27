@@ -770,18 +770,8 @@ void UBApplicationController::initPreviousViews()
 
 void UBApplicationController::downloadJsonFinished(QString currentJson)
 {
-    /*
-      The .json files simply specify the latest version number available, and
-      the URL to send the user to, so they can download it.
-
-      They look like:
-
-          {
-            "version": "1.3.5",
-            "url": "http://openboard.ch"
-          }
-    */
-
+    // The release manifest in update.json is validated by UBUpdateSources.
+    // Compare its version with the running client before offering an update.
     QJsonObject jsonObject = QJsonDocument::fromJson(currentJson.toUtf8()).object();
 
     UBVersion installedVersion (qApp->applicationVersion());

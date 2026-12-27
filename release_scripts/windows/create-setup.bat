@@ -1,4 +1,3 @@
-﻿@echo off
 @echo off
 REM --------------------------------------------------------------------
 REM This program is free software: you can redistribute it and/or modify
@@ -15,8 +14,9 @@ REM You should have received a copy of the GNU General Public License
 REM along with this program.  If not, see <http://www.gnu.org/licenses/>.
 REM ---------------------------------------------------------------------
 
-set SCRIPT_PATH=%~dp0
-set PROJECT_ROOT=%SCRIPT_PATH%\..\..
+setlocal
+set "SCRIPT_PATH=%~dp0"
+for %%I in ("%~dp0..\..") do set "PROJECT_ROOT=%%~fI"
 
 set APPLICATION_NAME=OpenBoard
 set QT_DIR=D:\qt\x64-windows
@@ -34,26 +34,10 @@ set BASE_QT_TRANSLATIONS_DIRECTORY=%QT_DIR%\translations\Qt6
 
 set PATH=%QT_BIN%;%PATH%;%WIN_SDK_BIN%;%GIT_BIN%
 
-echo %PATH%
-
-cd %PROJECT_ROOT%
-
-set /p VERSION= < build\win32\release\version
-REM remove the last character that is a space
-set VERSION=%VERSION: =%
-
-echo "VERSION :  %VERSION%"
-
-call "%INNO_EXE%" "%SCRIPT_PATH%\%APPLICATION_NAME%.iss" /F"%APPLICATION_NAME%_Installer_%VERSION%"
-
-:EXIT_WITH_ERROR
-echo "Error found"
-cd %SCRIPT_PATH%
-GOTO EOF
-
-GOTO END
-
-:END
-echo "%APPLICATION_NAME% setup created"
-
-:EOF
+pushd "%PROJECT_ROOT%" || exit /b 1
+"%INNO_EXE%" "%SCRIPT_PATH%%APPLICATION_NAME%.iss"
+set "RESULT=%ERRORLEVEL%"
+popd
+if not "%RESULT%"=="0" exit /b %RESULT%
+echo %APPLICATION_NAME% setup created
+exit /b 0

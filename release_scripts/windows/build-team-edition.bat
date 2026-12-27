@@ -1,7 +1,7 @@
 @echo off
 setlocal
 
-set "PROJECT_ROOT=%~dp0\..\.."
+for %%I in ("%~dp0..\..") do set "PROJECT_ROOT=%%~fI"
 set "QT_ROOT=C:\Qt\6.9.3\msvc2022_64"
 set "QT_BIN=%QT_ROOT%\bin"
 set "QT_DIR=%QT_ROOT%"
@@ -16,14 +16,17 @@ if /I "%~1"=="clean" if exist build\win32\release rmdir /s /q build\win32\releas
 
 "%QT_BIN%\qmake.exe" OpenBoard.pro CONFIG+=release || exit /b 1
 "%QT_BIN%\lrelease.exe" OpenBoard.pro || exit /b 1
-nmake release-install || exit /b 1
+rem Rebuild both version consumers even when only version.txt changed.
+nmake -f Makefile.Release /A build\win32\release\objects\UBApplication.obj build\win32\release\objects\OpenBoard.res || exit /b 1
+nmake -f Makefile.Release all || exit /b 1
+nmake -f Makefile.Release install || exit /b 1
 
 copy /y thirdparty\ffmpeg\ffmpeg.exe build\win32\release\product\ffmpeg.exe || exit /b 1
 "%QT_BIN%\windeployqt.exe" --release --compiler-runtime --no-translations build\win32\release\product\OpenBoard.exe || exit /b 1
 
 set "QT_DIR=%QT_ROOT%"
 set "QT_BIN=%QT_BIN%"
-"%INNO_EXE%" release_scripts\windows\OpenBoard.iss /F"OpenBoard_Team_Edition_1.7.7" || exit /b 1
+"%INNO_EXE%" release_scripts\windows\OpenBoard.iss || exit /b 1
 
 echo Build complete.
 endlocal

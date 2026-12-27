@@ -12,6 +12,11 @@ import subprocess
 spec = importlib.util.spec_from_file_location("receiver", Path(__file__).with_name("receive-release.py"))
 receiver = importlib.util.module_from_spec(spec); spec.loader.exec_module(receiver)
 
+# Synthetic versions keep these fixtures independent of the release history.
+TEST_VERSION = "0.0.1"
+NEXT_VERSION = "0.0.2"
+TEST_INSTALLER = f"OpenBoard-cheyuze-{TEST_VERSION}-x64.exe"
+
 
 class PublicationTests(unittest.TestCase):
     def setUp(self):
@@ -23,7 +28,7 @@ class PublicationTests(unittest.TestCase):
     def tearDown(self):
         self.temp.cleanup()
 
-    def fixture(self, version="1.9.1", payload=None):
+    def fixture(self, version=TEST_VERSION, payload=None):
         payload = payload or (b"MZ" + b"x" * (1024 * 1024))
         name = f"OpenBoard-cheyuze-{version}-x64.exe"
         checksum = hashlib.sha256(payload).hexdigest()
@@ -44,7 +49,7 @@ class PublicationTests(unittest.TestCase):
         data.seek(0)
         return data
 
-    def stage(self, files, version="1.9.1"):
+    def stage(self, files, version=TEST_VERSION):
         path = Path(tempfile.mkdtemp(dir=self.root))
         manifest = receiver.unpack(self.bundle(files), path, version)
         return path, manifest
@@ -53,7 +58,7 @@ class PublicationTests(unittest.TestCase):
         for _ in range(2):
             path, manifest = self.stage(self.fixture())
             receiver.publish(path, manifest, self.public)
-        self.assertEqual(json.loads((self.public / "update.json").read_bytes())["version"], "1.9.1")
+        self.assertEqual(json.loads((self.public / "update.json").read_bytes())["version"], TEST_VERSION)
         page = (self.public / "index.html").read_text(encoding="utf-8")
         self.assertIn("&lt;script&gt;", page)
         self.assertNotIn("<script>", page)
@@ -61,12 +66,12 @@ class PublicationTests(unittest.TestCase):
     def test_interrupted_upload_preserves_latest(self):
         path, manifest = self.stage(self.fixture()); receiver.publish(path, manifest, self.public)
         before = (self.public / "update.json").read_bytes()
-        files = self.fixture("1.9.2"); files.pop("SHA256SUMS.txt")
-        with self.assertRaises(ValueError): self.stage(files, "1.9.2")
+        files = self.fixture(NEXT_VERSION); files.pop("SHA256SUMS.txt")
+        with self.assertRaises(ValueError): self.stage(files, NEXT_VERSION)
         self.assertEqual((self.public / "update.json").read_bytes(), before)
 
     def test_hash_mismatch(self):
-        files = self.fixture(); files["OpenBoard-cheyuze-1.9.1-x64.exe"] += b"corrupt"
+        files = self.fixture(); files[TEST_INSTALLER] += b"corrupt"
         with self.assertRaises(ValueError): self.stage(files)
         self.assertFalse((self.public / "update.json").exists())
 
@@ -83,7 +88,7 @@ class PublicationTests(unittest.TestCase):
         self.assertEqual(list(parent.iterdir()), [])
 
     def test_wrong_version(self):
-        with self.assertRaises(ValueError): self.stage(self.fixture(), "1.9.2")
+        with self.assertRaises(ValueError): self.stage(self.fixture(), NEXT_VERSION)
 
     def test_paths_are_never_extracted(self):
         for name in ("../escape", "/etc/escape", "nested/file", "extra.txt"):
@@ -96,12 +101,18 @@ class PublicationTests(unittest.TestCase):
             data = io.BytesIO()
             with tarfile.open(fileobj=data, mode="w") as tar:
                 info = tarfile.TarInfo("update.json")
-                if symlink: info.type = tarfile.SYMTYPE; info.linkname = "/etc/passwd"
-                else: info.size = 300 * 1024
-                tar.addfile(info)
+                if symlink:
+                    info.type = tarfile.SYMTYPE
+                    info.linkname = "/etc/passwd"
+                    tar.addfile(info)
+                else:
+                    info.size = 300 * 1024
+                    tar.addfile(info, io.BytesIO(b"x" * info.size))
             data.seek(0)
             path = Path(tempfile.mkdtemp(dir=self.root))
-            with self.assertRaises(ValueError): receiver.unpack(data, path, "1.9.1")
+            with self.assertRaisesRegex(ValueError, "Unexpected archive member"):
+                receiver.unpack(data, path, TEST_VERSION)
+            self.assertFalse((path / "update.json").exists())
 
     def test_existing_version_is_immutable(self):
         path, manifest = self.stage(self.fixture()); receiver.publish(path, manifest, self.public)
@@ -111,16 +122,16 @@ class PublicationTests(unittest.TestCase):
         self.assertEqual((self.public / "update.json").read_bytes(), before)
 
     def test_downgrade_rejected(self):
-        path, manifest = self.stage(self.fixture("1.9.2"), "1.9.2"); receiver.publish(path, manifest, self.public)
+        path, manifest = self.stage(self.fixture(NEXT_VERSION), NEXT_VERSION); receiver.publish(path, manifest, self.public)
         path, manifest = self.stage(self.fixture())
         with self.assertRaises(ValueError): receiver.publish(path, manifest, self.public)
-        self.assertEqual(json.loads((self.public / "update.json").read_bytes())["version"], "1.9.2")
+        self.assertEqual(json.loads((self.public / "update.json").read_bytes())["version"], NEXT_VERSION)
 
     def test_small_bundle_fetch_and_hash_validation(self):
         files = self.fixture()
-        payload = files.pop("OpenBoard-cheyuze-1.9.1-x64.exe")
+        payload = files.pop(TEST_INSTALLER)
         staged = Path(tempfile.mkdtemp(dir=self.root))
-        manifest = receiver.unpack(self.bundle(files), staged, "1.9.1", False)
+        manifest = receiver.unpack(self.bundle(files), staged, TEST_VERSION, False)
         calls = []
         def download(args, **kwargs):
             calls.append(args[-1])
@@ -133,12 +144,12 @@ class PublicationTests(unittest.TestCase):
         self.assertEqual(len(calls), 2)
         self.assertNotEqual(calls[0], calls[1])
         receiver.publish(staged, manifest, self.public)
-        self.assertEqual(json.loads((self.public / "update.json").read_bytes())["version"], "1.9.1")
+        self.assertEqual(json.loads((self.public / "update.json").read_bytes())["version"], TEST_VERSION)
 
     def test_all_fetch_sources_fail_no_publication(self):
-        files = self.fixture(); files.pop("OpenBoard-cheyuze-1.9.1-x64.exe")
+        files = self.fixture(); files.pop(TEST_INSTALLER)
         staged = Path(tempfile.mkdtemp(dir=self.root))
-        manifest = receiver.unpack(self.bundle(files), staged, "1.9.1", False)
+        manifest = receiver.unpack(self.bundle(files), staged, TEST_VERSION, False)
         with patch.object(receiver.subprocess, "run", return_value=subprocess.CompletedProcess([], 28, stderr=b"timeout")):
             with self.assertRaises(ValueError): receiver.fetch_installer(staged, manifest)
         self.assertFalse((self.public / "update.json").exists())

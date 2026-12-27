@@ -2085,23 +2085,18 @@ Wenn Sie einen neuen Namen wählen, wird ein neues Dokument erstellt.</translati
 <context>
     <name>UBDocumentVersionConverter</name>
     <message>
-        <location filename="../../src/document/UBDocumentVersionConverter.cpp" line="69"/>
-        <source>This document was created using OpenBoard 1.8</source>
-        <translation>Dieses Dokument wurde mit OpenBoard 1.8 erstellt</translation>
+        <location filename="../../src/document/UBDocumentVersionConverter.cpp" line="71"/>
+        <source>Convert document</source>
+        <translation>Dokument konvertieren</translation>
     </message>
     <message>
-        <location filename="../../src/document/UBDocumentVersionConverter.cpp" line="70"/>
-        <source>This document was created using OpenBoard 1.8, and its content has been reorganized. We strongly recommend updating OpenBoard to version 1.8.
+        <location filename="../../src/document/UBDocumentVersionConverter.cpp" line="72"/>
+        <source>This document uses a different file format. Opening it here will change its format and may take a few minutes. The application that created it may need to convert it again.
 
-If you wish to continue, the document will be converted to be compatible with version 1.7.7. This may take a few minutes. You will still be able to open it in OpenBoard 1.8, but it will then be converted again to the 1.8 format.
+If you need to keep the original format, make a backup first. Convert and open the document now?</source>
+        <translation>Dieses Dokument hat ein anderes Dateiformat. Beim Öffnen wird sein Format geändert. Das kann einige Minuten dauern. Die Anwendung, mit der Sie es erstellt haben, muss es möglicherweise erneut konvertieren.
 
-Do you want to continue?</source>
-        <translation>Dieses Dokument wurde mit OpenBoard 1.8 erstellt und sein Inhalt wurde neu organisiert. Wir empfehlen dringend, OpenBoard auf Version 1.8 zu aktualisieren.
-
-Wenn Sie fortfahren möchten, wird das Dokument konvertiert, um mit Version 1.7.7 kompatibel zu sein. Dies kann einige Minuten dauern.
-Sie können es weiterhin in OpenBoard 1.8 öffnen, es wird dann jedoch erneut in das Format 1.8 konvertiert.
-
-Möchten Sie fortfahren?</translation>
+Wenn Sie das ursprüngliche Format behalten möchten, erstellen Sie vorher eine Sicherungskopie. Möchten Sie das Dokument jetzt konvertieren und öffnen?</translation>
     </message>
 </context>
 <context>

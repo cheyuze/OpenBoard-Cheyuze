@@ -70,7 +70,7 @@ trap "defaults write org.oe-f.OpenBoard.release Running -bool NO" EXIT
 
 notify "Running OpenBoard release script (`date`)"
 
-cd $PROJECT_ROOT
+cd "$PROJECT_ROOT" || abort "Unable to enter project directory"
 
 script_is_running=`defaults read org.oe-f.OpenBoard.release Running 2>/dev/null`
 if [[ $? -eq 0 ]] && [[ "$script_is_running" = "1" ]]; then
@@ -100,12 +100,22 @@ if [ ! -f "$VERSION_FILE" ]; then
     abort "version.txt not found"
 fi
 
-VERSION_MAJ=$(awk -F= '/VERSION_MAJ/   {gsub(/ /,"",$2); sub(/#.*/,"",$2); print $2}' "$VERSION_FILE")
-VERSION_MIN=$(awk -F= '/VERSION_MIN/   {gsub(/ /,"",$2); sub(/#.*/,"",$2); print $2}' "$VERSION_FILE")
-VERSION_PATCH=$(awk -F= '/VERSION_PATCH/ {gsub(/ /,"",$2); sub(/#.*/,"",$2); print $2}' "$VERSION_FILE")
-VERSION_TYPE=$(awk -F= '/VERSION_TYPE/  {gsub(/ /,"",$2); sub(/#.*/,"",$2); print $2}' "$VERSION_FILE")
-VERSION_BUILD=$(awk -F= '/VERSION_BUILD/ {gsub(/ /,"",$2); sub(/#.*/,"",$2); print $2}' "$VERSION_FILE")
+VERSION_MAJ=$(awk -F= '/VERSION_MAJ/   {sub(/#.*/,"",$2); gsub(/[[:space:]]/,"",$2); print $2}' "$VERSION_FILE")
+VERSION_MIN=$(awk -F= '/VERSION_MIN/   {sub(/#.*/,"",$2); gsub(/[[:space:]]/,"",$2); print $2}' "$VERSION_FILE")
+VERSION_PATCH=$(awk -F= '/VERSION_PATCH/ {sub(/#.*/,"",$2); gsub(/[[:space:]]/,"",$2); print $2}' "$VERSION_FILE")
+VERSION_TYPE=$(awk -F= '/VERSION_TYPE/  {sub(/#.*/,"",$2); gsub(/[[:space:]]/,"",$2); print $2}' "$VERSION_FILE")
+VERSION_BUILD=$(awk -F= '/VERSION_BUILD/ {sub(/#.*/,"",$2); gsub(/[[:space:]]/,"",$2); print $2}' "$VERSION_FILE")
 
+VERSION="$VERSION_MAJ.$VERSION_MIN.$VERSION_PATCH"
+[[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || abort "Invalid version.txt"
+case "$VERSION_TYPE" in
+    r) ;;
+    a|b|rc)
+        [[ "$VERSION_BUILD" =~ ^[0-9]+$ ]] || abort "Invalid build number"
+        VERSION="$VERSION-$VERSION_TYPE.$VERSION_BUILD"
+        ;;
+    *) abort "Invalid release type" ;;
+esac
 FULL_VERSION="$VERSION_MAJ.$VERSION_MIN.$VERSION_PATCH${VERSION_TYPE}-${VERSION_BUILD}"
 
 DSYM_NAME="$APPLICATION_NAME-$FULL_VERSION.dSYM"
@@ -115,15 +125,14 @@ INFO_PLIST="$APP/Contents/Info.plist"
 
 if [ "$1" == "pkg" ]; then
     BASE_ICEBERG_CONFIG_FILE="$SCRIPT_PATH/$APPLICATION_NAME.packproj"
-    #copy the standard file for working with
     ICEBERG_CONFIG_FILE="$APPLICATION_NAME-working.packproj"
-    cp -r $BASE_ICEBERG_CONFIG_FILE $ICEBERG_CONFIG_FILE
-    # set version information
-    $PLISTBUDDY -c "Set :Hierarchy:Attributes:Settings:Description:International:IFPkgDescriptionVersion $VERSION" "$ICEBERG_CONFIG_FILE"
-    $PLISTBUDDY -c "Set :Hierarchy:Attributes:Settings:Display\ Information:CFBundleShortVersionString $VERSION" "$ICEBERG_CONFIG_FILE"
-    $PLISTBUDDY -c "Set :Hierarchy:Attributes:Settings:Version:IFMajorVersion `echo $VERSION | awk 'BEGIN { FS = "." }; { print $1 }'`" "$ICEBERG_CONFIG_FILE"
-    $PLISTBUDDY -c "Set :Hierarchy:Attributes:Settings:Version:IFMinorVersion `echo $VERSION | awk 'BEGIN { FS = "." }; { print $2 }'`" "$ICEBERG_CONFIG_FILE"
-
+    # Apply the validated version to both display fields and the package description.
+    sed "s/@PACKAGE_VERSION@/$VERSION/g" "$BASE_ICEBERG_CONFIG_FILE" > "$ICEBERG_CONFIG_FILE" ||
+        abort "Unable to prepare package metadata"
+    SETTINGS=":Hierarchy:Attributes:Settings"
+    "$PLISTBUDDY" -c "Set $SETTINGS:Version:IFMajorVersion $VERSION_MAJ" "$ICEBERG_CONFIG_FILE" &&
+    "$PLISTBUDDY" -c "Set $SETTINGS:Version:IFMinorVersion $VERSION_MIN" "$ICEBERG_CONFIG_FILE" ||
+        abort "Unable to set package version"
 
     PRODUCT_DIR="install/mac/"
 

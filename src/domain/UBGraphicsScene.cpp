@@ -2790,7 +2790,7 @@ UBGraphicsPixmapItem* UBGraphicsScene::addImage(QByteArray pData, QGraphicsItem*
 
     if (format != "png")
     {
-        // provide compatibility with OpenBoard < 1.7.0 which uses 'contains("png")' as image indicator
+        // Older OpenBoard readers identify images by checking whether the filename contains "png".
         format = "png." + format;
     }
 

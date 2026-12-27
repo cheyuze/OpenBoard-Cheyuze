@@ -1,26 +1,32 @@
 ---
-name: Building/Packaging issue
-about: Describe a problem building or packaging OpenBoard for a specific platform
+name: 构建与打包问题
+about: 报告 OpenBoard 车厘子定制版在编译、生成安装包或核对版本时遇到的问题
 title: "[Building/Packaging]"
 labels: 'building / packaging'
 assignees: ''
 
 ---
 
-**Describe the problem**
-Describe the problems do you face when trying to build or package OpenBoard.
+### 问题描述
 
-**Versions**
-Provide version information for all components and libraries.
-- OpenBoard version [e.g. 1.6.1, or a branch name, e.g. `1.7-dev`]
-- Qt version [e.g. 5.15.2]
-- Version for other third-party libraries e.g. poppler, ffmpeg as appropriate
+<!-- 说明失败的步骤、预期结果和实际结果。 -->
 
-**Build commands**
-Describe the commands you're using to build OpenBoard. It is best to paste them here literally.
+### 版本与环境
 
-**Error messages**
-Paste the resulting error messages.
+- 分支、发布标签或提交编号（可运行 `git rev-parse --short HEAD`）
+- 仓库根目录 `version.txt` 中的版本信息
+- 可执行文件和安装包显示的版本号（如已生成）
+- 操作系统、架构及编译器版本
+- Qt、构建工具及相关依赖的实际版本（如 FFmpeg、Poppler 或 Inno Setup）
 
-**Suggestions, solutions**
-Provide your suggestions here if you already have some idea how to solve the problem.
+### 复现步骤与命令
+
+<!-- 请列出运行目录、脚本名称和实际参数，并说明是否清理过上次构建的产物。 -->
+
+### 错误信息
+
+<!-- 请粘贴首条错误及相关日志，提交前移除密钥、令牌和其他敏感信息。 -->
+
+### 已尝试的解决方法
+
+<!-- 可选。 -->

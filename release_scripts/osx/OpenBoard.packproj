@@ -483,13 +483,13 @@
 						<key>IFPkgDescriptionTitle</key>
 						<string>OpenBoard</string>
 						<key>IFPkgDescriptionVersion</key>
-						<string>1.40.b.00</string>
+						<string>@PACKAGE_VERSION@</string>
 					</dict>
 				</dict>
 				<key>Display Information</key>
 				<dict>
 					<key>CFBundleGetInfoString</key>
-					<string>OpenBoard 1.0 Copyrights © 2013 OpenBoard</string>
+					<string>OpenBoard @PACKAGE_VERSION@ Copyrights © 2013 OpenBoard</string>
 					<key>CFBundleIconFile</key>
 					<string>resources/macx/OpenBoardDmg.icns</string>
 					<key>CFBundleIconFile Path Type</key>
@@ -499,7 +499,7 @@
 					<key>CFBundleName</key>
 					<string>OpenBoard</string>
 					<key>CFBundleShortVersionString</key>
-					<string>1.40.b.00</string>
+					<string>@PACKAGE_VERSION@</string>
 				</dict>
 				<key>Options</key>
 				<dict>
@@ -525,9 +525,9 @@
 				<key>Version</key>
 				<dict>
 					<key>IFMajorVersion</key>
-					<integer>1</integer>
+					<integer>0</integer>
 					<key>IFMinorVersion</key>
-					<integer>40</integer>
+					<integer>0</integer>
 				</dict>
 			</dict>
 		</dict>

@@ -399,8 +399,8 @@ render, event pumping or scrolling, suppressing implicit scene-change delivery
 to model delayed damage. It covers borderless/16:9/4:3, three zooms, distant
 pan, a second visible view, immediate paste/clear, undo/redo, mixed image plus
 HTML/URL clipboard data and idle repaint behavior. Run at QT_SCALE_FACTOR=1
-and 1.5; no system-wide scaling setting changes. The old 2.0.0 objects fail
-the immediate-paste assertion; the repaired build passes 113 checks per scale.
+and 1.5; no system-wide scaling setting changes. The pre-fix build fails the
+immediate-paste assertion. The repaired build passes 113 checks per scale.
 
 `system_tray_native.cpp` uses `-Platform windows` in the same runner, a fresh
 isolated profile and no clipboard or recording. It checks icon/menu creation,

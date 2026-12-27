@@ -72,7 +72,7 @@ public:
 int main(int argc, char **argv)
 {
     QApplication app(argc, argv); app.setQuitOnLastWindowClosed(false);
-    app.setApplicationVersion("1.8.5-test");
+    app.setApplicationVersion("0.0.1-test");
     QTemporaryDir directory; require(directory.isValid(), "isolated test directory");
     updateTestDownloadDirectory = directory.path();
     int completedPrompts = 0, warningPrompts = 0;
@@ -81,7 +81,13 @@ int main(int argc, char **argv)
         for (auto *widget : QApplication::topLevelWidgets())
             if (auto *box = qobject_cast<QMessageBox *>(widget); box && box->isVisible())
             {
-                if (box->windowTitle() == "Download complete") { ++completedPrompts; box->done(QMessageBox::No); }
+                // macOS ignores message box titles. Match the two installation prompts by their action.
+                if (box->standardButtons() == (QMessageBox::Yes | QMessageBox::No)
+                        && box->text().endsWith("Install it now?"))
+                {
+                    ++completedPrompts;
+                    box->button(QMessageBox::No)->click();
+                }
                 else { ++warningPrompts; box->reject(); }
             }
     });

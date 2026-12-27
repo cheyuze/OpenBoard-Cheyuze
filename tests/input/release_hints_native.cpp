@@ -6,6 +6,7 @@
 #undef runTests
 #undef runWhenReady
 #include <QDesktopServices>
+#include <QVersionNumber>
 
 class ReleaseUrlReceiver : public QObject
 {
@@ -65,7 +66,10 @@ static void tests()
     auto* settings = UBSettings::settings();
     palette->hide();
     settings->appStartupHintsEnabled->setBool(false);
-    settings->setValue("App/LastStartupHintsVersion", "2.0.1");
+    const QVersionNumber current = QVersionNumber::fromString(version);
+    const QVersionNumber previous(current.majorVersion() - 1, 0, 0);
+    const QVersionNumber next(current.majorVersion(), current.minorVersion(), current.microVersion() + 1);
+    settings->setValue("App/LastStartupHintsVersion", previous.toString());
     palette->showAtStartup();
     settle();
     check(palette->isVisible(), "upgrade displays release notes even with recurring hints disabled");
@@ -182,7 +186,7 @@ static void tests()
     palette->showAtStartup();
     settle();
     check(palette->isVisible(), "explicit recurring option still works");
-    check(UBStartupHintsPalette::shouldShowAtStartup(false,version,"2.1.1"), "future upgrades show once");
+    check(UBStartupHintsPalette::shouldShowAtStartup(false, version, next.toString()), "future upgrades show once");
     std::cout << "PASS " << checks << " release hints native checks" << std::endl;
 }
 static void ready()

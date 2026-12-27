@@ -238,7 +238,7 @@ void UBSettings::init()
     tutorialUrl = new UBSetting(this,"App","TutorialUrl","http://www.openboard.ch");
 
     documentSizes.insert(DocumentSizeRatio::Ratio4_3, QSize(1280, 960)); // 1.33
-    // Team Edition: use an exact 16:9 teaching canvas suitable for video.
+    // Use an exact 16:9 teaching canvas for video recording.
     documentSizes.insert(DocumentSizeRatio::Ratio16_9, QSize(1600, 900));
 
     appToolBarPositionedAtTop = new UBSetting(this, "App", "ToolBarPositionedAtTop", true);
@@ -256,7 +256,7 @@ void UBSettings::init()
     appToolBarOrientationVertical = new UBSetting(this, "App", "ToolBarOrientationVertical", false);
     appPreferredLanguage = new UBSetting(this,"App","PreferredLanguage", "");
 
-    // removed in version 1.7.0
+    // Retire the obsolete display-swap preference in existing profiles.
     mUserSettings->remove("App/HideSwapDisplayScreens");
 
     rightLibPaletteBoardModeWidth = new UBSetting(this, "Board", "RightLibPaletteBoardModeWidth", 270);
@@ -1618,11 +1618,11 @@ void UBSettings::checkNewSettings()
     }
 
 
-    // A typo was corrected in version 1.3
+    // Retire the misspelled on-screen keyboard preference.
     removeSetting("Board/useSystemOnScreenKeybard");
 
 
-    // CrossedBackground changed in 1.4 (no longer a bool but an enum; can be crossed or ruled)
+    // Legacy profiles used a boolean before the grid and ruled background options.
     removeSetting("Board/CrossedBackground");
 
 }

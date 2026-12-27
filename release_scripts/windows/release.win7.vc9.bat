@@ -1,4 +1,3 @@
-﻿@echo off
 @echo off
 REM --------------------------------------------------------------------
 REM This program is free software: you can redistribute it and/or modify
@@ -38,22 +37,18 @@ REM call "%VS_BIN%\vcvars32.bat"
 
 echo %PATH%
 
-cd %PROJECT_ROOT%
+cd /d "%PROJECT_ROOT%" || exit /b 1
 
-rmdir /S /Q %BUILD_DIR%
+rmdir /S /Q "%BUILD_DIR%"
 rmdir /S /Q install
 
-"%QT_BIN%\qmake.exe" %APPLICATION_NAME%.pro
+"%QT_BIN%\qmake.exe" %APPLICATION_NAME%.pro CONFIG+=release || exit /b 1
 
 echo "CALLING LRELEASE"
-call "%LRELEASE%" "%APPLICATION_NAME%.pro"
+call "%LRELEASE%" "%APPLICATION_NAME%.pro" || exit /b 1
 
-set /p VERSION= < build\win32\release\version
-REM remove the last character that is a space
-set VERSION=%VERSION: =%
-
-
-nmake release-install
+nmake -f Makefile.Release all || exit /b 1
+nmake -f Makefile.Release install || exit /b 1
 IF NOT EXIST build\win32\release\product\%APPLICATION_NAME%.exe GOTO EXIT_WITH_ERROR
 
 xcopy C:\%APPLICATION_NAME%\bin\*.dll build\win32\release\product\
@@ -70,13 +65,13 @@ xcopy /s resources\startupHints %STARTUP_HINTS%
 set I18n=build\win32\release\product\i18n
 xcopy /s "%BASE_QT_TRANSLATIONS_DIRECTORY%\qt_*.qm" %I18n%\
 
-call "%INNO_EXE%" "%SCRIPT_PATH%\%APPLICATION_NAME%.iss" /F"%APPLICATION_NAME%_Installer_%VERSION%"
+call "%INNO_EXE%" "%SCRIPT_PATH%\%APPLICATION_NAME%.iss" || exit /b 1
 
 GOTO END
 
 :EXIT_WITH_ERROR
 echo "Error found"
-GOTO EOF
+exit /b 1
 
 :END
 echo "%APPLICATION_NAME% build finished"

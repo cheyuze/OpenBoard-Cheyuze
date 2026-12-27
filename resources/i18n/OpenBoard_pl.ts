@@ -2057,17 +2057,15 @@ Zmiana nazwy na nową utworzy nowy dokument.</translation>
 <context>
     <name>UBDocumentVersionConverter</name>
     <message>
-        <location filename="../../src/document/UBDocumentVersionConverter.cpp" line="69"/>
-        <source>This document was created using OpenBoard 1.8</source>
+        <location filename="../../src/document/UBDocumentVersionConverter.cpp" line="71"/>
+        <source>Convert document</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../../src/document/UBDocumentVersionConverter.cpp" line="70"/>
-        <source>This document was created using OpenBoard 1.8, and its content has been reorganized. We strongly recommend updating OpenBoard to version 1.8.
+        <location filename="../../src/document/UBDocumentVersionConverter.cpp" line="72"/>
+        <source>This document uses a different file format. Opening it here will change its format and may take a few minutes. The application that created it may need to convert it again.
 
-If you wish to continue, the document will be converted to be compatible with version 1.7.7. This may take a few minutes. You will still be able to open it in OpenBoard 1.8, but it will then be converted again to the 1.8 format.
-
-Do you want to continue?</source>
+If you need to keep the original format, make a backup first. Convert and open the document now?</source>
         <translation type="unfinished"></translation>
     </message>
 </context>

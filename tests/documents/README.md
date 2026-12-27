@@ -5,7 +5,7 @@ Run `tests\documents\run-tests.cmd` from a repository checkout on the configured
 To run a staged copy of the tests against another checkout, pass its source root as the first argument, and optionally the third-party root as the second argument:
 
 ```bat
-run-tests.cmd C:\OpenBoard-src\OpenBoard-1.7.7 C:\OpenBoard-src\OpenBoard-ThirdParty
+run-tests.cmd "C:\OpenBoard-src\OpenBoard-Cheyuze" "C:\OpenBoard-src\OpenBoard-ThirdParty"
 ```
 
 The equivalent qmake parameters are `REPO=...` and `THIRDPARTY=...`. The runner sets `DOCUMENT_TEST_SOURCE` and `DOCUMENT_TEST_DIRECTORY` for source-parity checks. Qt/MSVC defaults can be overridden with the `DOCUMENT_TEST_QT` and `DOCUMENT_TEST_VCVARS` environment variables. Build output and QtTest reports are excluded by the local `.gitignore`.

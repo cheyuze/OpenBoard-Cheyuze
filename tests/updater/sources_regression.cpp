@@ -4,11 +4,14 @@
 
 int metadataErrors = 0;
 static void require(bool ok, const char *message) { if (!ok) throw std::runtime_error(message); }
-static const QString site = "https://xiwang.cheyuze.top/openboard/releases/1.9.1/OpenBoard-cheyuze-1.9.1-x64.exe";
-static const QString github = "https://github.com/cheyuze/OpenBoard-Cheyuze/releases/download/v1.9.1/OpenBoard-cheyuze-1.9.1-x64.exe";
+// The test manager serves these synthetic releases without contacting either host.
+static const QString testVersion = QStringLiteral("0.0.1");
+static const QString installer = QStringLiteral("OpenBoard-cheyuze-%1-x64.exe").arg(testVersion);
+static const QString site = QStringLiteral("https://xiwang.cheyuze.top/openboard/releases/%1/%2").arg(testVersion, installer);
+static const QString github = QStringLiteral("https://github.com/cheyuze/OpenBoard-Cheyuze/releases/download/v%1/%2").arg(testVersion, installer);
 static QByteArray manifest()
 {
-    return QJsonDocument(QJsonObject{{"version", "1.9.1"}, {"sha256", QString(64, 'a')},
+    return QJsonDocument(QJsonObject{{"version", testVersion}, {"sha256", QString(64, 'a')},
         {"websiteUrl", site}, {"url", github}, {"urls", QJsonArray{site, github, "https://ghproxy.net/" + github}}}).toJson();
 }
 struct Answer { QByteArray body = manifest(); QUrl redirect; bool error = false; };
@@ -63,8 +66,10 @@ int main(int argc, char **argv)
     try {
         require(UBUpdateSources::validManifest(manifest()), "valid release rejected");
         require(!UBUpdateSources::validManifest("<html>version url login</html>"), "HTML accepted as metadata");
-        require(!UBUpdateSources::validManifest("{\"version\":\"1.9.1\",\"url\":\"https://github.com\"}"), "hashless manifest accepted");
         const auto json = QJsonDocument::fromJson(manifest()).object();
+        auto hashless = json;
+        hashless.remove("sha256");
+        require(!UBUpdateSources::validManifest(QJsonDocument(hashless).toJson()), "hashless manifest accepted");
         require(UBUpdateSources::installers(json).first() == QUrl(site), "website is not preferred");
         require(UBUpdateSources::installers(json, false).first() == QUrl(github), "GitHub choice ignored");
         require(UBUpdateSources::installers(json).size() == 3, "deduplication or mirror fallback failed");

@@ -73,7 +73,7 @@
 
 ## 项目与开源许可
 
-OpenBoard 车厘子定制版基于 [OpenBoard](https://github.com/OpenBoard-org/OpenBoard) 1.7.7，是由 **W000210 车禹泽** 个人维护的非官方版本。
+OpenBoard 车厘子定制版基于开源项目 [OpenBoard](https://github.com/OpenBoard-org/OpenBoard)，由 **W000210 车禹泽** 个人维护，属于非官方版本。
 
 欢迎通过 [GitHub Issues](https://github.com/cheyuze/OpenBoard-Cheyuze/issues) 或 [cheyuze@gmail.com](mailto:cheyuze@gmail.com) 反馈问题与教学需求。
 

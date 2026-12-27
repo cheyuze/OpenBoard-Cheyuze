@@ -1936,8 +1936,7 @@ UBGraphicsPolygonItem* UBSvgSubsetAdaptor::UBSvgSubsetReader::polygonItemFromPol
         polygonItem->setColorOnLightBackground(color);
     }
 
-    // Before OpenBoard v1.4, fill rule was only saved if it was "Even-odd". Therefore if no fill rule
-    // is specified, we assume that it should be Winding fill.
+    // Older OpenBoard files stored only the even-odd rule. A missing attribute implies winding fill.
 
     auto fillRule = mXmlReader.attributes().value("fill-rule");
 

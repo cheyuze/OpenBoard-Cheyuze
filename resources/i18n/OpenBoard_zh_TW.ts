@@ -2046,18 +2046,18 @@ Providing a new name will create a new document.</source>
 <context>
     <name>UBDocumentVersionConverter</name>
     <message>
-        <location filename="../../src/document/UBDocumentVersionConverter.cpp" line="69"/>
-        <source>This document was created using OpenBoard 1.8</source>
-        <translation type="unfinished"></translation>
+        <location filename="../../src/document/UBDocumentVersionConverter.cpp" line="71"/>
+        <source>Convert document</source>
+        <translation>轉換文件</translation>
     </message>
     <message>
-        <location filename="../../src/document/UBDocumentVersionConverter.cpp" line="70"/>
-        <source>This document was created using OpenBoard 1.8, and its content has been reorganized. We strongly recommend updating OpenBoard to version 1.8.
+        <location filename="../../src/document/UBDocumentVersionConverter.cpp" line="72"/>
+        <source>This document uses a different file format. Opening it here will change its format and may take a few minutes. The application that created it may need to convert it again.
 
-If you wish to continue, the document will be converted to be compatible with version 1.7.7. This may take a few minutes. You will still be able to open it in OpenBoard 1.8, but it will then be converted again to the 1.8 format.
+If you need to keep the original format, make a backup first. Convert and open the document now?</source>
+        <translation>這份文件使用了不同的檔案格式。開啟時會轉換文件格式，可能需要幾分鐘。日後用原來的軟體開啟時，可能需要再次轉換。
 
-Do you want to continue?</source>
-        <translation type="unfinished"></translation>
+如需保留原始格式，請先備份。現在要轉換並開啟文件嗎？</translation>
     </message>
 </context>
 <context>

@@ -58,15 +58,15 @@ uint UBVersion::toUInt() const
     QStringList list = mString.split(minusOrDot);
     switch (list.count()) {
     case 2:
-        //short version  1.0
+        // Short form: major.minor
         result = (list.at(0).toUInt() * 100000000) + (list.at(1).toUInt() * 1000000) + (Release * 100);
         break;
     case 3:
-        //release version 1.0.0
+        // Release: major.minor.patch
         result = (list.at(0).toUInt() * 100000000) + (list.at(1).toUInt() * 1000000) + list.at(2).toUInt()*10000 + (Release * 100);
         break;
     case 5:{
-        //standard version  1.0.0.a/b/rc.0
+        // Prerelease: major.minor.patch-stage.build
         uint releaseStage = list.at(3).startsWith("a") ? Alpha :(list.at(3).startsWith("b") ? Beta : ReleaseCandidate);
         result = (list.at(0).toUInt() * 100000000) + (list.at(1).toUInt() * 1000000) + (list.at(2).toUInt() * 10000) + (releaseStage * 100) + list.at(4).toUInt();
         break;
