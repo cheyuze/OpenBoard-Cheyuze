@@ -4,6 +4,10 @@
 AppId={{D8C4AB4A-75D6-4EF4-B9AC-99A7D46316D4}
 AppName=OpenBoard 车厘子定制版
 AppVersion={#ApplicationVersion}
+VersionInfoVersion={#ApplicationVersion}.0
+VersionInfoProductVersion={#ApplicationVersion}.0
+VersionInfoTextVersion={#ApplicationVersion}
+VersionInfoProductTextVersion={#ApplicationVersion}
 AppVerName=OpenBoard 车厘子定制版 {#ApplicationVersion}
 AppPublisher=车禹泽 (cheyuze)
 AppPublisherURL=https://github.com/cheyuze/OpenBoard-Cheyuze

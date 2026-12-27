@@ -56,7 +56,8 @@ static void activateLink(UBWebEngineView* web, int index)
 static void tests()
 {
     const QString version = QCoreApplication::applicationVersion();
-    check(version == QStringLiteral("2.1.0"), "client version is 2.1.0");
+    check(!version.isEmpty() && version == QString::fromLatin1(UBVERSION),
+          "client version matches the qmake release definitions");
     auto* board = UBApplication::boardController;
     auto* main = UBApplication::mainWindow;
     UBApplication::applicationController->showBoard();
@@ -87,8 +88,9 @@ static void tests()
     }
     check(web->url().isLocalFile(), "loaded local notes");
     const QUrl original = web->url();
-    check(javascript(page, "document.querySelector('h1').textContent").toString()
-          == QStringLiteral("无边画布导航与录制优化"), "confirmed headline");
+    const QString headline = javascript(page, "document.querySelector('h1').textContent").toString().trimmed();
+    check(!headline.isEmpty() && javascript(page, "document.title").toString()
+          == QStringLiteral("OpenBoard %1 · %2").arg(version, headline), "release headline and document title agree");
     check(javascript(page, "document.querySelector('.version').textContent").toString() == version, "version matches executable");
     check(javascript(page, R"JS(
         [...document.querySelectorAll('.group')].map(g =>

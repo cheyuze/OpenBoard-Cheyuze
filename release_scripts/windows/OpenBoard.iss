@@ -12,6 +12,10 @@
 AppId={{8CCA6AC7-BBF9-4DD2-8E70-A907E0FCA38F}}
 AppName=OpenBoard 车厘子定制版
 AppVersion={#ApplicationVersion}
+VersionInfoVersion={#ApplicationVersion}.0
+VersionInfoProductVersion={#ApplicationVersion}.0
+VersionInfoTextVersion={#ApplicationVersion}
+VersionInfoProductTextVersion={#ApplicationVersion}
 AppVerName=OpenBoard 车厘子定制版 {#ApplicationVersion}
 UninstallDisplayName=OpenBoard 车厘子定制版 {#ApplicationVersion}
 AppPublisher=Open Education Foundation

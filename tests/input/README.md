@@ -383,7 +383,7 @@ unit adapter leaves this full hit-test to the complete-client suite.
 
 `release_hints_native.cpp` checks the actual rebuilt client version, the
 upgrade-only forced display with recurring hints disabled, persisted seen
-version, and the 2.1.0 title and links. Select `-TestSource release_hints_native.cpp
+version, and the current release title and links. Select `-TestSource release_hints_native.cpp
 -TestName release-hints` in the full-client runner with the matching runtime
 and rebuilt client objects. The runner generates the Qt receiver in the build
 directory. It intercepts HTTPS, both organizations' Yach sessions and mailto

@@ -12,3 +12,12 @@
   #error Unable to read the OpenBoard executable version
 #endif
 #define ApplicationVersion Str(ApplicationVersionMajor) + "." + Str(ApplicationVersionMinor) + "." + Str(ApplicationVersionPatch)
+; The public build supplies the expected version from version.txt.
+#ifdef ExpectedVersion
+  #if ApplicationVersion != ExpectedVersion
+    #error OpenBoard.exe does not match the requested release version
+  #endif
+  #if ApplicationVersionBuild != 240
+    #error The public package requires a stable OpenBoard executable
+  #endif
+#endif

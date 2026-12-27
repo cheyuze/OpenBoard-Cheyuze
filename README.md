@@ -65,9 +65,11 @@
 
 ## 版本记录
 
+<!-- openboard-release:start -->
 **[2.1.0 · 无边画布导航与录制优化](https://github.com/cheyuze/OpenBoard-Cheyuze/releases/tag/v2.1.0)**
 
 2026 年 12 月 22 日发布。新增无边画布导航缩略图，全屏录制桌面时可加入摄像头画面。粘贴图片后能直接调整位置和大小。修复了连续录制时控制条偶尔消失的问题。若历史白板的第一页缺失，软件会尝试打开后续可读页。
+<!-- openboard-release:end -->
 
 [完整更新日志](RELEASE_NOTES.md) · [历次发布与对应源码](https://github.com/cheyuze/OpenBoard-Cheyuze/releases)
 

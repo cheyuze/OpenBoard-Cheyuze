@@ -74,7 +74,10 @@ records the upstream starting point. For changes by version, see the
 read the numeric version from the packaged executable. The public installer
 uses the name `OpenBoard-cheyuze-<version>-x64.exe`. The separate full installer
 uses `OpenBoard-cheyuze-<version>-full-x64.exe` so the two builds can coexist.
-Publishing and installing are separate steps.
+Follow the [release guide](release_scripts/publish/README.md) to prepare one
+version, build the public package, and review a draft. After stable publication
+and website verification, GitHub Actions updates the README release section
+and the repository's `update.json` together.
 
 The bundled [release video](resources/library/videos/) documents an earlier
 release. Its filename is part of the local URL stored in favorites. Keep

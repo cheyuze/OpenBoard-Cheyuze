@@ -17,9 +17,18 @@ concurrency:
   group: openboard-website-release
   cancel-in-progress: false
 
+env:
+  RELEASE_TAG: ${{ github.event.release.tag_name || inputs.tag }}
+
 jobs:
   publish:
-    if: github.repository == 'cheyuze/OpenBoard-Cheyuze' && (github.event_name == 'workflow_dispatch' || !github.event.release.prerelease)
+    if: >-
+      github.repository == 'cheyuze/OpenBoard-Cheyuze' &&
+      ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+       (github.event_name == 'release' && !github.event.release.prerelease && !github.event.release.draft))
+    outputs:
+      digest: ${{ steps.confirm.outputs.digest }}
+      published_at: ${{ steps.download.outputs.published_at }}
     runs-on: ubuntu-latest
     timeout-minutes: 35
     steps:
@@ -28,21 +37,42 @@ jobs:
         with:
           ref: main
           persist-credentials: false
-      - name: Download the published assets
+      - name: Check publishing tools
+        run: |
+          set -euo pipefail
+          python3 -m venv "$RUNNER_TEMP/checks"
+          python="$RUNNER_TEMP/checks/bin/python"
+          "$python" -m pip install --require-hashes --only-binary=:all: --no-deps -r release_scripts/publish/requirements-release.txt
+          "$python" -B -m unittest discover -s release_scripts/publish
+      - name: Download the latest stable release and resolve its commit
+        id: download
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ github.event.release.tag_name || inputs.tag }}
         run: |
           set -euo pipefail
           [[ "$RELEASE_TAG" =~ ^v[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}$ ]]
-          gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json isDraft,isPrerelease > "$RUNNER_TEMP/release-state.json"
-          python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert not d["isDraft"] and not d["isPrerelease"], "Only published stable releases can be mirrored"' "$RUNNER_TEMP/release-state.json"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)" = "$RELEASE_TAG"
+          published_at=$(gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json tagName,isDraft,isPrerelease,publishedAt |
+            jq -er --arg tag "$RELEASE_TAG" 'select(.tagName == $tag and .isDraft == false and .isPrerelease == false) | .publishedAt')
+          echo "published_at=$published_at" >> "$GITHUB_OUTPUT"
+          revision=$(gh api "repos/$GITHUB_REPOSITORY/commits/$RELEASE_TAG" --jq .sha)
+          echo "revision=$revision" >> "$GITHUB_OUTPUT"
+          gh api -H 'Accept: application/vnd.github.raw+json' "repos/$GITHUB_REPOSITORY/contents/version.txt?ref=$revision" > "$RUNNER_TEMP/tag-version.txt"
           mkdir -p "$RUNNER_TEMP/openboard-release"
           gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --dir "$RUNNER_TEMP/openboard-release" \
-            --pattern "OpenBoard-cheyuze-${RELEASE_TAG#v}-x64.exe" --pattern update.json --pattern SHA256SUMS.txt
+            --pattern "OpenBoard-cheyuze-${RELEASE_TAG#v}-x64.exe" --pattern "OpenBoard-cheyuze-${RELEASE_TAG#v}-source.zip" \
+            --pattern update.json --pattern SHA256SUMS.txt
+      - name: Verify versions, source, Windows metadata and README before uploading
+        env:
+          PUBLISHED_AT: ${{ steps.download.outputs.published_at }}
+          REVISION: ${{ steps.download.outputs.revision }}
+        run: |
+          set -euo pipefail
+          "$RUNNER_TEMP/checks/bin/python" -B release_scripts/publish/release.py verify \
+            --tag "$RELEASE_TAG" --published-at "$PUBLISHED_AT" --revision "$REVISION" \
+            --tag-version-file "$RUNNER_TEMP/tag-version.txt" --directory "$RUNNER_TEMP/openboard-release"
       - name: Verify and publish through restricted SSH
         env:
-          RELEASE_TAG: ${{ github.event.release.tag_name || inputs.tag }}
           PUBLISH_KEY: ${{ secrets.OPENBOARD_PUBLISH_SSH_KEY }}
           PUBLISH_HOST: ${{ vars.OPENBOARD_PUBLISH_HOST }}
           PUBLISH_USER: ${{ vars.OPENBOARD_PUBLISH_USER }}
@@ -60,8 +90,7 @@ jobs:
             --directory "$RUNNER_TEMP/openboard-release" --host "$PUBLISH_HOST" --user "$PUBLISH_USER" \
             --key "$key_dir/key" --known-hosts "$key_dir/known_hosts"
       - name: Verify the public metadata and resumable installer
-        env:
-          RELEASE_TAG: ${{ github.event.release.tag_name || inputs.tag }}
+        id: confirm
         run: |
           set -euo pipefail
           curl --fail --silent --show-error --retry 3 --max-time 30 \
@@ -72,4 +101,45 @@ jobs:
             --output "$RUNNER_TEMP/site-magic" --write-out '%{http_code}' "$url")
           test "$status" = 206
           python3 -c 'import pathlib,sys; assert pathlib.Path(sys.argv[1]).read_bytes()[:2] == b"MZ"' "$RUNNER_TEMP/site-magic"
+          digest=$(sha256sum "$RUNNER_TEMP/site-update.json" | cut -d' ' -f1)
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
           echo "Website release verified: $RELEASE_TAG" >> "$GITHUB_STEP_SUMMARY"
+
+  synchronize:
+    needs: publish
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - name: Check out current main without SSH credentials
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: main
+          persist-credentials: false
+      - name: Synchronize only the release block and the public manifest
+        env:
+          DIGEST: ${{ needs.publish.outputs.digest }}
+          PUBLISHED_AT: ${{ needs.publish.outputs.published_at }}
+        run: |
+          set -euo pipefail
+          curl --fail --silent --show-error --retry 3 --max-time 30 \
+            https://xiwang.cheyuze.top/openboard/update.json -o "$RUNNER_TEMP/site-update.json"
+          python3 -B release_scripts/publish/release.py sync \
+            --tag "$RELEASE_TAG" --manifest "$RUNNER_TEMP/site-update.json" --sha256 "$DIGEST" --published-at "$PUBLISHED_AT"
+      - name: Commit the verified release to main
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)" = "$RELEASE_TAG"
+          git add -- README.md update.json
+          if git diff --cached --quiet; then
+            echo "Repository already synchronized: $RELEASE_TAG" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          git diff --cached --check
+          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+            commit -m 'OpenBoard 车厘子定制版 · 同步已验证的正式版下载信息' -- README.md update.json
+          git -c credential.helper= -c 'credential.helper=!gh auth git-credential' push origin HEAD:refs/heads/main
+          echo "Repository synchronized: $RELEASE_TAG" >> "$GITHUB_STEP_SUMMARY"
